@@ -40,6 +40,7 @@
 #include "MapUtils.h"
 #include "MiscPackets.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
@@ -870,7 +871,36 @@ void Creature::Update(uint32 diff)
                     m_boundaryCheckTime -= diff;
             }
 
+            // Emerald - repositionnement de melee (port de Creature::Update d'AzerothCore)
+            if (IsAIEnabled() && !IsInEvadeMode())
+            {
+                if (Unit* victim = GetVictim())
+                {
+                    // Plus pres que la somme des rayons : on est dans la cible, on recule
+                    if (diff >= m_moveBackwardsMovementTime)
+                    {
+                        if (IsInDist(victim, GetCollisionRadius() + victim->GetCollisionRadius()))
+                            AI()->MoveBackwardsChecks();
+
+                        m_moveBackwardsMovementTime = urand(MOVE_BACKWARDS_CHECK_INTERVAL, MOVE_BACKWARDS_CHECK_INTERVAL * 3);
+                    }
+                    else
+                        m_moveBackwardsMovementTime -= diff;
+
+                    // Contournement de la cible quand on chevauche un autre attaquant
+                    if (diff >= m_moveCircleMovementTime)
+                    {
+                        AI()->MoveCircleChecks();
+                        m_moveCircleMovementTime = urand(MOVE_CIRCLE_CHECK_INTERVAL, MOVE_CIRCLE_CHECK_INTERVAL * 3 / 2);
+                    }
+                    else
+                        m_moveCircleMovementTime -= diff;
+                }
+            }
+
             Unit::AIUpdateTick(diff);
+
+            UpdateCombatStance(diff);                     // Emerald
 
             DoMeleeAttackIfReady();
 
@@ -3937,6 +3967,16 @@ void Creature::AtEngage(Unit* target)
         }
     }
 
+    // Emerald : posture de combat (arc en main, posture de lanceur de sorts...), respectee par toutes les IA
+    _combatStance = sObjectMgr->GetCreatureCombatStance(GetEntry());
+    if (_combatStance)
+    {
+        if (_combatStance->CombatSheathState)
+            SetSheath(*_combatStance->CombatSheathState);
+        _combatStanceCheckTimer = 0;
+        UpdateCombatStance(0);
+    }
+
     if (CreatureAI* ai = AI())
         ai->JustEngagedWith(target);
     if (CreatureGroup* formation = GetFormation())
@@ -3960,6 +4000,77 @@ void Creature::AtDisengage()
         UpdateSpeed(MOVE_SWIM);
         UpdateSpeed(MOVE_FLIGHT);
     }
+
+    ClearCombatStance();                              // Emerald
+}
+
+// Emerald : retour a la posture hors combat (rengainage de l'addon, sinon melee comme a la creation)
+void Creature::ClearCombatStance()
+{
+    CreatureCombatStance const* stance = _combatStance;
+    if (!stance)
+        return;
+
+    _combatStance = nullptr;
+    if (stance->CombatSheathState)
+    {
+        CreatureAddon const* addon = GetCreatureAddon();
+        SetSheath(addon ? SheathState(addon->sheathState) : SHEATH_STATE_MELEE);
+    }
+    if (stance->CombatAura)
+        RemoveAurasDueToSpell(stance->CombatAura);
+}
+
+SheathState Creature::AdjustSheathForCombatStance(SheathState sheathed) const
+{
+    if (_combatStance && _combatStance->CombatSheathState)
+        return *_combatStance->CombatSheathState;
+    return sheathed;
+}
+
+// Emerald - port de Creature::IsFreeToMove (AzerothCore).
+// AC autorise le repositionnement depuis une poursuite a l'arret ; on garde
+// cette regle, mais un cast qui empeche de bouger bloque toujours (dans AC il
+// passait quand la poursuite etait a l'arret, et le pas aurait coupe le sort).
+bool Creature::IsFreeToMove() const
+{
+    if (!CanFreeMove() || HasUnitState(UNIT_STATE_NOT_MOVE) || IsMovementPreventedByCasting())
+        return false;
+
+    // Pas de poursuite active : combat movement desactive (SetCombatMovement(false)),
+    // saut, MovePoint, fuite, retour... on ne touche pas au mouvement en cours.
+    if (GetMotionMaster()->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+        return false;
+
+    // Deja en mouvement (poursuite ou repositionnement precedent)
+    return movespline->Finalized();
+}
+
+void Creature::UpdateCombatStance(uint32 diff)
+{
+    if (!_combatStance)
+        return;
+
+    // Filet de securite : IA remplacee ou script qui sort du combat sans passer par EngagementOver
+    if (!IsEngaged())
+    {
+        ClearCombatStance();
+        return;
+    }
+
+    if (!_combatStance->CombatAura || !IsAlive())
+        return;
+
+    if (_combatStanceCheckTimer > diff)
+    {
+        _combatStanceCheckTimer -= diff;
+        return;
+    }
+    _combatStanceCheckTimer = 1000;
+
+    // Un script peut avoir vide les auras (RemoveAllAuras...) en plein combat
+    if (!HasAura(_combatStance->CombatAura))
+        CastSpell(this, _combatStance->CombatAura, true);
 }
 
 void Creature::ForcePartyMembersIntoCombat()

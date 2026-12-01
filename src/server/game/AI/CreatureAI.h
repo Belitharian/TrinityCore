@@ -247,6 +247,11 @@ class TC_GAME_API CreatureAI : public UnitAI
         static bool IsInBounds(CreatureBoundary const& boundary, Position const* who);
         bool IsInBoundary(Position const* who = nullptr) const;
 
+        // Emerald (port AzerothCore) : repositionnement de melee, appele
+        // periodiquement par Creature::Update tant que la creature a une victime.
+        void MoveCircleChecks();      // contourne la cible si on chevauche un autre attaquant
+        void MoveBackwardsChecks();   // recule si on est colle dans la cible
+
     protected:
         void EngagementStart(Unit* who);
         void EngagementOver();

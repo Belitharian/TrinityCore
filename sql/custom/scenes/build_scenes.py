@@ -1,12 +1,14 @@
-"""Genere le SQL des scenes de dialogue de La Chute de Theramore.
+"""Genere le SQL des scenes de dialogue de Theramore (la Chute et les Ruines).
 
-Les scenes sont ecrites en Lua (framework.lua + battle_for_theramore/*.lua)
-avec des macros resolues ici, pour que positions, chemins, repliques et
-visuels n'aient qu'une source :
+Les scenes sont ecrites en Lua (framework.lua + un dossier par scenario, voir
+SCENE_SETS) avec des macros resolues ici, pour que positions, chemins,
+repliques et visuels n'aient qu'une source. Chaque dossier lit le header et
+l'InstanceScript de son scenario :
 
-    NPC(NPC_X)            entry          (battle_for_theramore.h)
+    NPC(NPC_X)            entry          (header du scenario)
     SPELL(SPELL_X)        SpellID        (header et InstanceScript)
-    CONST(NOM)            toute autre constante du header (SOUND_X...)
+    CONST(NOM)            toute autre constante du header (SOUND_X...), entiere
+                          ou flottante (constexpr float NOM = 0.6f)
     SV(SPELL_X | 12345)   SpellVisualID  (SpellXSpellVisual, cache EmeraldTools)
     ANIM(EMOTE_X)         AnimID         (SharedDefines.h -> Emotes.db2)
     POS(Nom)              x, y, z, o     (Position const Nom)
@@ -53,16 +55,23 @@ import wdc5  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))   # C:\Projets\Emerald
 SOURCES = os.path.join(ROOT, '_Sources')
-SCRIPTS = os.path.join(SOURCES, 'src', 'server', 'scripts', 'Custom', 'TheramoreFall')
-HEADER = os.path.join(SCRIPTS, 'battle_for_theramore.h')
-INSTANCE = os.path.join(SCRIPTS, 'scenario_battle_for_theramore.cpp')
+CUSTOM_SCRIPTS = os.path.join(SOURCES, 'src', 'server', 'scripts', 'Custom')
 SHARED_DEFINES = os.path.join(SOURCES, 'src', 'server', 'game', 'Miscellaneous', 'SharedDefines.h')
 EMOTES_DB2 = os.path.join(ROOT, '_Core', 'dbc', 'frFR', 'Emotes.db2')
 VISUAL_CACHE = os.path.join(ROOT, '_Tools', 'EmeraldTools', 'resources', 'SpellVisualCache')
 WORLDSERVER_CONF = os.path.join(ROOT, '_Core', 'worldserver.conf')
 MYSQL = r'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe'
 
-SCENE_DIR = os.path.join(HERE, 'battle_for_theramore')
+# Un dossier de scenes par scenario, avec le header et l'InstanceScript ou
+# ses macros sont resolues. L'ordre fixe les identifiants : un nouveau
+# scenario s'ajoute a la fin pour ne pas decaler ceux des scenes existantes.
+SCENE_SETS = [
+    {'dir': 'battle_for_theramore',
+     'header': os.path.join(CUSTOM_SCRIPTS, 'TheramoreFall', 'battle_for_theramore.h'),
+     'instance': os.path.join(CUSTOM_SCRIPTS, 'TheramoreFall', 'scenario_battle_for_theramore.cpp')},
+    {'dir': 'ruins_of_theramore',
+     'header': os.path.join(CUSTOM_SCRIPTS, 'TheramoreRuins', 'ruins_of_theramore.h'),
+     'instance': os.path.join(CUSTOM_SCRIPTS, 'TheramoreRuins', 'scenario_ruins_of_theramore.cpp')},]
 LAST_BUILD = os.path.join(HERE, 'last_build.json')  # scene_script_text du dernier SQL genere
 FRAMEWORK = os.path.join(HERE, 'framework.lua')
 
@@ -86,6 +95,14 @@ HASH_SCENE_SCRIPT_MEMBER = 3830298396
 
 # creature_text.Type -> BroadcastType du client
 CHAT_KIND = {12: 'Say', 14: 'Yell', 15: 'Whisper', 16: 'Emote', 41: 'Emote', 42: 'Whisper'}
+
+
+# Echelle des acteurs imposee dans les scenes, a la place de DisplayScale
+# (creature_template_model) : le vrai PNJ garde la sienne.
+ACTOR_SCALES = {
+    64560: 1.1,     # Jaina, Bataille de Theramore
+    64727: 1.1,     # Jaina, Ruines de Theramore
+}
 
 
 class BuildError(Exception):
@@ -117,9 +134,17 @@ def parse_constants(*paths):
     return constants
 
 
+def parse_float_constants(*paths):
+    constants = {}
+    for path in paths:
+        for name, value in re.findall(r'constexpr float ([A-Z][A-Z0-9_]+)\s*=\s*%s' % NUM, strip_comments(read(path))):
+            constants.setdefault(name, float(value))
+    return constants
+
+
 def parse_positions(code):
     positions = {}
-    pattern = r'Position const (\w+)\s*=\s*\{\s*%s\s*,\s*%s\s*,\s*%s\s*,\s*%s\s*\}' % (NUM, NUM, NUM, NUM)
+    pattern = r'(?:Position const|const Position) (\w+)\s*=\s*\{\s*%s\s*,\s*%s\s*,\s*%s\s*,\s*%s\s*\}' % (NUM, NUM, NUM, NUM)
     for name, *values in re.findall(pattern, code):
         positions[name] = [float(v) for v in values]
     return positions
@@ -220,12 +245,7 @@ def fmt(value):
 
 class Resolver:
     def __init__(self, db):
-        header = strip_comments(read(HEADER))
-        self.constants = parse_constants(HEADER, INSTANCE)
         self.emotes = parse_constants(SHARED_DEFINES)
-        self.positions = parse_positions(header)
-        self.paths = parse_paths(header)
-        self.locations = parse_locations(header)
         self.visuals = load_visuals()
         self.anims = load_emote_anims()
         self.db = db
@@ -233,6 +253,16 @@ class Resolver:
         self.next_broadcast = BROADCAST_FIRST
         self.spawns = {}
         self.equipment = {}
+        self.select(SCENE_SETS[0])
+
+    # Header et InstanceScript du scenario dont on resout les scenes.
+    def select(self, scene_set):
+        header = strip_comments(read(scene_set['header']))
+        self.constants = parse_constants(scene_set['header'], scene_set['instance'])
+        self.floats = parse_float_constants(scene_set['header'], scene_set['instance'])
+        self.positions = parse_positions(header)
+        self.paths = parse_paths(header)
+        self.locations = parse_locations(header)
 
     def const(self, name):
         name = name.strip()
@@ -241,6 +271,12 @@ class Resolver:
         if name not in self.constants:
             raise BuildError('constante inconnue : %s' % name)
         return self.constants[name]
+
+    def any_const(self, name):
+        name = name.strip()
+        if name in self.floats:
+            return fmt(self.floats[name])
+        return str(self.const(name))
 
     def position(self, name):
         if name not in self.positions:
@@ -320,7 +356,7 @@ class Resolver:
             if not model:
                 raise BuildError('creature %d sans creature_template_model' % entry)
             self.equipment[entry] = {
-                'display': int(model[0][0]), 'scale': float(model[0][1] or 1),
+                'display': int(model[0][0]), 'scale': ACTOR_SCALES.get(entry, float(model[0][1] or 1)),
                 'name': name[0][0] if name else None,
                 'equip': [int(v) for v in equip[0]] if equip else None}
         return self.equipment[entry]
@@ -341,7 +377,7 @@ class Resolver:
         handlers = {
             'NPC': lambda a: str(self.const(a[0])),
             'SPELL': lambda a: str(self.const(a[0])),
-            'CONST': lambda a: str(self.const(a[0])),
+            'CONST': lambda a: self.any_const(a[0]),
             'SV': lambda a: '%d --[[ %s ]]' % (self.visual(a[0]), a[0]),
             'ANIM': lambda a: '%d --[[ %s ]]' % (self.anim(a[0]), a[0]),
             'POS': lambda a: xyzo(self.position(a[0])),
@@ -431,13 +467,22 @@ def split_chunks(code, where):
 # Scenes
 # --------------------------------------------------------------------------
 
-def load_scene(path):
+def load_scene(path, scene_set):
     code = read(path)
     meta = dict(re.findall(r'^--! (\w+) (.+)$', code, re.M))
     for field in ('scene', 'name'):
         if field not in meta:
             raise BuildError('%s : en-tete --! %s manquant' % (path, field))
-    return {'file': os.path.basename(path), 'scene': int(meta['scene']), 'name': meta['name'].strip(), 'code': code}
+    return {'file': '%s/%s' % (scene_set['dir'], os.path.basename(path)), 'set': scene_set,
+            'scene': int(meta['scene']), 'name': meta['name'].strip(), 'code': code}
+
+
+def load_scenes():
+    scenes = []
+    for scene_set in SCENE_SETS:
+        folder = os.path.join(HERE, scene_set['dir'])
+        scenes += [load_scene(os.path.join(folder, f), scene_set) for f in sorted(os.listdir(folder)) if f.endswith('.lua')]
+    return scenes
 
 
 def lua_string(text):
@@ -503,8 +548,9 @@ def build(date, force=False):
         check_manual_edits(db, force)
         resolver = Resolver(db)
         framework = resolver.expand(read(FRAMEWORK), 'framework.lua')
-        scenes = [load_scene(os.path.join(SCENE_DIR, f)) for f in sorted(os.listdir(SCENE_DIR)) if f.endswith('.lua')]
+        scenes = load_scenes()
         for scene in scenes:
+            resolver.select(scene['set'])
             body = resolver.expand(scene['code'], scene['file'])
             scene['lua'] = actor_table(resolver, body) + body
             left = re.findall(r'\b(NPC|SPELL|CONST|SV|ANIM|POS|PATH|PATHSTART|PATHEND|LOC|LOCFROM|SPAWN|T)\(', scene['lua'])
@@ -556,7 +602,7 @@ def write_hotfixes(date, resolver, scenes, scripts, members):
     out = []
     w = out.append
     w('-- ============================================================================')
-    w('-- La Chute de Theramore (map 5000) : scenes de dialogue')
+    w('-- Theramore (Chute map 5000, Ruines map 5001) : scenes de dialogue')
     w('--')
     w('-- FICHIER GENERE par sql/custom/scenes/build_scenes.py : ne pas le modifier a')
     w('-- la main, modifier les .lua (ou creature_text) et relancer le generateur.')
@@ -661,7 +707,7 @@ def write_world(date, scenes):
     out = []
     w = out.append
     w('-- ============================================================================')
-    w('-- La Chute de Theramore (map 5000) : scenes de dialogue')
+    w('-- Theramore (Chute map 5000, Ruines map 5001) : scenes de dialogue')
     w('--')
     w('-- FICHIER GENERE par sql/custom/scenes/build_scenes.py.')
     w('-- Packages et scripts : %s_00_hotfixes_theramore_dialogue_scenes.sql' % date)
@@ -669,8 +715,7 @@ def write_world(date, scenes):
     w('-- par %s (CustomScenario::DialogueSceneScript).' % SCENE_SCRIPT_NAME)
     w('-- ============================================================================')
     w('')
-    first, last = scenes[0]['scene'], scenes[-1]['scene']
-    w('DELETE FROM `scene_template` WHERE `SceneId` BETWEEN %d AND %d;' % (first, last))
+    w('DELETE FROM `scene_template` WHERE `SceneId` IN (%s);' % ', '.join(str(s['scene']) for s in scenes))
     w('INSERT INTO `scene_template` (`SceneId`,`Flags`,`ScriptPackageID`,`Encrypted`,`ScriptName`) VALUES')
     w(join_rows([("(%d, %d, %d, 0, '%s')" % (s['scene'], SCENE_FLAGS, s['package'], SCENE_SCRIPT_NAME), s['name'])
                  for s in scenes]))

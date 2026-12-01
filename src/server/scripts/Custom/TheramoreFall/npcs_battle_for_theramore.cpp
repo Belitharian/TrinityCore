@@ -628,7 +628,7 @@ struct npc_unmanned_tank : public CustomAI
 // l'InstanceScript : tous les blesses sont teleportes et despawnent sauf le
 // dernier, dont la teleportation echoue a cause des interferences de la
 // bombe ; il declenche la replique de remerciement de Jaina.
-struct npc_wounded_theramore_troop : public ScriptedAI
+struct npc_wounded_theramore_troop : public CustomAI
 {
 	// Distance a laquelle le bouton d'action apparait.
 	static constexpr float EVACUATE_RANGE = 8.0f;
@@ -637,7 +637,7 @@ struct npc_wounded_theramore_troop : public ScriptedAI
 	// Le temps que le visuel de teleportation se joue avant le despawn.
 	static constexpr Milliseconds EVACUATED_DESPAWN = 2s;
 
-	npc_wounded_theramore_troop(Creature* creature) : ScriptedAI(creature),
+    npc_wounded_theramore_troop(Creature* creature) : CustomAI(creature, AI_Type::Stay),
 		evacuated(false), teleported(false), overrideCheck(0ms)
 	{
 		instance = creature->GetInstanceScript();
@@ -681,6 +681,8 @@ struct npc_wounded_theramore_troop : public ScriptedAI
 
 	void UpdateAI(uint32 diff) override
 	{
+        CustomAI::UpdateAI(diff);
+
 		overrideCheck -= Milliseconds(diff);
 		if (overrideCheck > 0ms)
 			return;
@@ -798,7 +800,11 @@ struct npc_wounded_theramore_troop : public ScriptedAI
 		if (counter < NUMBER_OF_WOUNDED - 1)
 		{
 			teleported = true;
-			me->DespawnOrUnsummon(EVACUATED_DESPAWN);
+            scheduler.Schedule(EVACUATED_DESPAWN, [this](TaskContext /*context*/)
+            {
+                me->NearTeleportTo(TheramoreUnder);
+			    me->DespawnOrUnsummon(EVACUATED_DESPAWN);
+            });
 		}
 		else
 		{
@@ -3754,8 +3760,8 @@ class spell_theramore_evacuate_wounded : public SpellScript
 			return;
 
 		target->AI()->SetGUID(caster->GetGUID(), 0);
-		if (target->AI()->GetData(DATA_WOUNDED_TELEPORTED))
-			target->CastSpell(target, SPELL_TELEPORT_DUMMY, true);
+        if (target->AI()->GetData(DATA_WOUNDED_TELEPORTED))
+            target->CastSpell(target, SPELL_ARCANE_DISSOLVE);
 	}
 
 	void Register() override

@@ -34,8 +34,6 @@ void CustomAI::Initialize()
 {
 	interruptCounter = 0;
 	circleAngle = 0.f;
-	meleeChaseTarget.Clear();
-	meleeChaseAngle = 0.f;
 	circleClockwise = roll_chance(50);
 	encircleReactOnCooldown = false;
 
@@ -188,79 +186,9 @@ void CustomAI::AttackStart(Unit* who)
         {
             if (me->Attack(who, true))
             {
+                // Poursuite simple : l'espacement entre melee (contournement et
+                // recul) est gere par le core, cf. Creature::Update / CreatureAI::MoveCircleChecks.
                 me->GetMotionMaster()->MoveChase(who);
-
-                // UpdateVictim rappelle AttackStart a chaque changement de cible
-                // sans sortie de combat : sans cette annulation, l'ancienne boucle
-                // survivait et tirait encore l'unite vers l'ancienne cible, avec
-                // son ancien angle, en alternance avec la nouvelle (petits pas).
-                scheduler.CancelGroup(MeleePositioning);
-                meleeChaseTarget.Clear();   // force l'emission au premier tick (placement en arc)
-                meleeChaseAngle = 0.f;
-
-                scheduler.Schedule(500ms, MeleePositioning, [this](TaskContext ctx)
-                {
-                    // Toujours la cible courante, jamais celle capturee au depart.
-                    Unit* target = me->GetVictim();
-                    if (!target || !target->IsAlive() || !me->IsInCombat())
-                        return;
-
-                    std::vector<Creature*> meleeBots;
-                    for (Unit* a : target->getAttackers())
-                    {
-                        Creature* c = a->ToCreature();
-                        if (!c || !c->IsAlive())
-                            continue;
-                        CustomAI* cai = dynamic_cast<CustomAI*>(c->AI());
-                        if (!cai || cai->type != AI_Type::Melee)
-                            continue;
-                        meleeBots.push_back(c);
-                    }
-
-                    if (std::find(meleeBots.begin(), meleeBots.end(), me) == meleeBots.end())
-                        meleeBots.push_back(me);
-
-                    std::sort(meleeBots.begin(), meleeBots.end(), [](Creature* lhs, Creature* rhs)
-                    {
-                        return lhs->GetGUID() < rhs->GetGUID();
-                    });
-
-                    uint32 const total = uint32(meleeBots.size());
-                    float const meleeRange = me->GetCombatReach();
-
-                    // Arc total centre sur M_PI (face au joueur, relatif a son orientation)
-                    float const maxArc = 2.f * float(M_PI) / 3.f;
-                    float const totalArc = (total == 1)
-                        ? 0.f
-                        : std::min(maxArc, float(M_PI) / 4.f * float(total - 1));
-                    float const tolerance = (total == 1)
-                        ? float(M_PI) / 2.f
-                        : totalArc / float(total - 1) / 2.f;
-
-                    auto it = std::find(meleeBots.begin(), meleeBots.end(), me);
-                    uint32 const myIndex = uint32(std::distance(meleeBots.begin(), it));
-
-                    // 0 = face au joueur (dans sa direction de regard)
-                    // M_PI = dans son dos
-                    float const t = (total == 1) ? 0.f : (float(myIndex) / float(total - 1) - 0.5f);
-                    float const angle = 0.f + t * totalArc;
-
-                    // Ne relance la poursuite que si quelque chose a change : cible,
-                    // angle attribue (un melee arrive ou part), ou generateur de
-                    // chase remplace entre-temps (saut, knockback, script...).
-                    bool const sameTarget = meleeChaseTarget == target->GetGUID();
-                    bool const sameAngle = std::fabs(meleeChaseAngle - angle) < 0.05f;
-                    bool const isChasing = me->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE;
-
-                    if (!sameTarget || !sameAngle || !isChasing)
-                    {
-                        me->GetMotionMaster()->MoveChase(target, meleeRange, ChaseAngle(angle, tolerance));
-                        meleeChaseTarget = target->GetGUID();
-                        meleeChaseAngle = angle;
-                    }
-
-                    ctx.Repeat(500ms);
-                });
             }
             break;
         }

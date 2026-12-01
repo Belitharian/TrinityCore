@@ -1455,6 +1455,61 @@ CreatureAddon const* ObjectMgr::GetCreatureTemplateAddon(uint32 entry) const
     return nullptr;
 }
 
+// Emerald : posture de combat par entry
+CreatureCombatStance const* ObjectMgr::GetCreatureCombatStance(uint32 entry) const
+{
+    return Trinity::Containers::MapGetValuePtr(_creatureCombatStanceStore, entry);
+}
+
+void ObjectMgr::LoadCreatureCombatStances()
+{
+    uint32 oldMSTime = getMSTime();
+
+    _creatureCombatStanceStore.clear();
+
+    //                                               0      1                  2
+    QueryResult result = WorldDatabase.Query("SELECT entry, CombatSheathState, CombatAura FROM creature_template_combat_stance");
+    if (!result)
+    {
+        TC_LOG_INFO("server.loading", ">> Loaded 0 creature combat stances. DB table `creature_template_combat_stance` is empty.");
+        return;
+    }
+
+    do
+    {
+        Field* fields = result->Fetch();
+        uint32 entry = fields[0].GetUInt32();
+
+        if (!GetCreatureTemplate(entry))
+        {
+            TC_LOG_ERROR("sql.sql", "Creature template (Entry: {}) does not exist but has a record in `creature_template_combat_stance`", entry);
+            continue;
+        }
+
+        CreatureCombatStance stance;
+        if (Optional<uint8> sheath = fields[1].GetUInt8OrNull())
+        {
+            if (*sheath >= MAX_SHEATH_STATE)
+                TC_LOG_ERROR("sql.sql", "Creature (Entry: {}) has invalid CombatSheathState ({}) in `creature_template_combat_stance`, ignored", entry, *sheath);
+            else
+                stance.CombatSheathState = SheathState(*sheath);
+        }
+
+        stance.CombatAura = fields[2].GetUInt32();
+        if (stance.CombatAura && !sSpellMgr->GetSpellInfo(stance.CombatAura, DIFFICULTY_NONE))
+        {
+            TC_LOG_ERROR("sql.sql", "Creature (Entry: {}) has non-existing CombatAura ({}) in `creature_template_combat_stance`, ignored", entry, stance.CombatAura);
+            stance.CombatAura = 0;
+        }
+
+        if (stance.CombatSheathState || stance.CombatAura)
+            _creatureCombatStanceStore[entry] = stance;
+    }
+    while (result->NextRow());
+
+    TC_LOG_INFO("server.loading", ">> Loaded {} creature combat stances in {} ms", _creatureCombatStanceStore.size(), GetMSTimeDiffToNow(oldMSTime));
+}
+
 std::vector<float> const* ObjectMgr::GetCreatureTemplateSparringValues(uint32 entry) const
 {
     return Trinity::Containers::MapGetValuePtr(_creatureTemplateSparringStore, entry);

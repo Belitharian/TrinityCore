@@ -1,0 +1,16 @@
+[04/11/2026 19:17:12]: CASCHandlerBase: loading CDN indices...
+[04/11/2026 19:17:14]: CDNIndexHandler.Initialize() completed in 00:00:01.8035803
+[04/11/2026 19:17:14]: FileIndexHandler() completed in 00:00:00.0038898
+[04/11/2026 19:17:14]: CASCHandlerBase: loaded 5101202 CDN indexes
+[04/11/2026 19:17:14]: CASCHandlerBase: loading local indices...
+[04/11/2026 19:17:14]: LocalIndexHandler: loaded 1577501 indexes
+[04/11/2026 19:17:14]: LocalIndexHandler.Initialize() completed in 00:00:00.5267280
+[04/11/2026 19:17:14]: CASCHandlerBase: loaded 1577501 local indexes
+[04/11/2026 19:17:14]: CASCHandler: loading encoding data...
+[04/11/2026 19:17:19]: new EncodingHandler() completed in 00:00:04.5664295
+[04/11/2026 19:17:19]: CASCHandler: loaded 2882697 encoding data
+[04/11/2026 19:17:19]: CASCHandler: loading root data...
+[04/11/2026 19:17:21]: new RootHandler() completed in 00:00:01.5783354
+[04/11/2026 19:17:21]: CASCHandler: loaded 1932662 root data
+[04/11/2026 19:17:21]: new CASCHandler() completed in 00:00:08.4851429
+[04/11/2026 19:17:21]: WowRootHandler::SetFlags() completed in 00:00:00.0000287

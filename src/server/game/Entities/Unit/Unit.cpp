@@ -665,7 +665,9 @@ void Unit::InterruptMovementBasedAuras()
 
 void Unit::DisableSpline()
 {
-    m_movementInfo.RemoveMovementFlag(MOVEMENTFLAG_FORWARD);
+    // Emerald : BACKWARD aussi, sinon apres un spline a reculons (MoveBackwards,
+    // MoveBackward) isMoving() resterait vrai jusqu'au prochain deplacement
+    m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEMENTFLAG_FORWARD | MOVEMENTFLAG_BACKWARD));
     movespline->_Interrupt();
 }
 
@@ -709,6 +711,122 @@ float Unit::GetMeleeRange(Unit const* target) const
 {
     float range = GetCombatReach() + target->GetCombatReach() + 4.0f / 3.0f;
     return std::max(range, NOMINAL_MELEE_RANGE);
+}
+
+// Emerald - repositionnement de melee, d'apres Unit::GetMeleeAttackPoint (AzerothCore).
+//
+// AC ne regardait que l'attaquant le plus proche et se decalait d'un cote au
+// hasard, parfois sur un troisieme ; avec le rayon de collision (~0.3 m) les
+// PNJ restaient en plus quasiment epaule contre epaule. Ici :
+//   - chaque attaquant occupe un "creneau" angulaire autour de la cible, calcule
+//     a partir de sa carrure (au moins MELEE_SPACING_MIN_RADIUS) ;
+//   - ceux deja en mouvement comptent a leur point d'arrivee, pour que deux PNJ
+//     ne visent pas la meme place ;
+//   - si `attacker` empiete sur un creneau, il va a la place libre la plus
+//     proche de lui (deplacement minimal), en essayant les deux cotes.
+// Renvoie false si sa place est deja bonne ou s'il n'y a aucune place libre.
+namespace
+{
+    constexpr float MELEE_SPACING_MIN_RADIUS = 0.8f;   // carrure minimale d'un attaquant (m), echelle 1
+    constexpr float MELEE_SPACING_SEARCH_STEP = float(M_PI) / 36.0f;   // pas de recherche : 5 degres
+
+    float GetMeleeSpacingRadius(Unit const* unit)
+    {
+        return std::max(unit->GetCollisionRadius(), MELEE_SPACING_MIN_RADIUS * unit->GetObjectScale());
+    }
+
+    // Ecart angulaire (vu depuis le centre) pour que deux disques de rayon
+    // cumule `contact`, poses sur un cercle de rayon `radius`, ne se touchent pas.
+    float GetRequiredSpacingAngle(float contact, float radius)
+    {
+        if (radius <= 0.0f || contact >= 2.0f * radius)
+            return float(M_PI);
+        return 2.0f * std::asin(contact / (2.0f * radius));
+    }
+}
+
+bool Unit::GetMeleeAttackPoint(Unit* attacker, Position& pos) const
+{
+    if (!attacker)
+        return false;
+
+    AttackerSet const& attackers = getAttackers();
+    if (attackers.size() <= 1)
+        return false;
+
+    float const attackerSpacing = GetMeleeSpacingRadius(attacker);
+
+    // Distance a la cible : l'actuelle, bornee entre "pas dans la cible" et
+    // "encore au contact" (marge pour ne pas sortir de la portee de melee).
+    float const maxRadius = std::max(attacker->GetMeleeRange(this) - 0.5f, 0.5f);
+    float const minRadius = std::min(attacker->GetCollisionRadius() + GetCollisionRadius(), maxRadius);
+    float const radius = std::clamp(GetExactDist2d(attacker), minRadius, maxRadius);
+
+    struct Slot { float angle; float halfWidth; };
+    std::vector<Slot> slots;
+    slots.reserve(attackers.size());
+
+    for (Unit const* other : attackers)
+    {
+        if (!other || other == attacker || !other->IsAlive())
+            continue;
+
+        // En mouvement : on raisonne sur son point d'arrivee
+        Position otherPos = other->GetPosition();
+        if (!other->movespline->Finalized())
+        {
+            G3D::Vector3 const& dest = other->movespline->FinalDestination();
+            if (!other->GetTransport())
+                otherPos.Relocate(dest.x, dest.y, dest.z);
+        }
+
+        // Seulement ceux qui sont (ou seront) au contact de la cible
+        float const otherDist = GetExactDist2d(otherPos);
+        if (otherDist > other->GetMeleeRange(this) + 1.0f)
+            continue;
+
+        float const contact = attackerSpacing + GetMeleeSpacingRadius(other);
+        slots.push_back({ GetAbsoluteAngle(otherPos), GetRequiredSpacingAngle(contact, radius) });
+    }
+
+    if (slots.empty())
+        return false;
+
+    auto isFree = [&slots](float angle)
+    {
+        for (Slot const& slot : slots)
+            if (std::fabs(Position::NormalizeOrientation(angle - slot.angle + float(M_PI)) - float(M_PI)) < slot.halfWidth)
+                return false;
+        return true;
+    };
+
+    float const currentAngle = GetAbsoluteAngle(attacker);
+    if (isFree(currentAngle))
+        return false;   // personne ne nous gene
+
+    // Place libre la plus proche, un cote puis l'autre au hasard a chaque pas ;
+    // petit decalage aleatoire pour que le placement ne soit pas trop regulier.
+    float const firstSide = urand(0, 1) ? 1.0f : -1.0f;
+    for (float offset = MELEE_SPACING_SEARCH_STEP; offset <= float(M_PI); offset += MELEE_SPACING_SEARCH_STEP)
+    {
+        for (float side : { firstSide, -firstSide })
+        {
+            float const angle = currentAngle + side * (offset + frand(0.0f, MELEE_SPACING_SEARCH_STEP * 0.5f));
+            if (!isFree(angle))
+                continue;
+
+            // Point atteignable sans traverser de mur
+            Position point = GetPosition();
+            MovePositionToFirstCollision(point, radius, angle - GetOrientation());
+            if (GetExactDist2d(point) < radius - 0.5f)
+                continue;
+
+            pos.Relocate(point);
+            return true;
+        }
+    }
+
+    return false;   // tout le tour est occupe
 }
 
 bool Unit::IsWithinBoundaryRadius(const Unit* obj) const
@@ -5889,6 +6007,10 @@ void Unit::UpdateDisplayPower()
 
 void Unit::SetSheath(SheathState sheathed)
 {
+    // Emerald : en combat, la posture de `creature_template_combat_stance` prime sur l'IA
+    if (Creature const* creature = ToCreature())
+        sheathed = creature->AdjustSheathForCombatStance(sheathed);
+
     SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::SheatheState), sheathed);
     if (sheathed == SHEATH_STATE_UNARMED)
         RemoveAurasWithInterruptFlags(SpellAuraInterruptFlags::Sheathing);
@@ -14828,6 +14950,23 @@ float Unit::GetCollisionHeight() const
 
     float const collisionHeight = scaleMod * modelData->CollisionHeight * modelData->ModelScale * displayInfo->CreatureModelScale;
     return collisionHeight == 0.0f ? DEFAULT_COLLISION_HEIGHT : collisionHeight;
+}
+
+float Unit::GetCollisionRadius() const
+{
+    // Rayon venant de creature_model_info (ou taille joueur)
+    if (GetBoundingRadius() > 0.0f)
+        return GetBoundingRadius();
+
+    // Pas de creature_model_info pour ce modele : BoundingRadius reste a 0.
+    // On prend la largeur de collision du modele client, comme AzerothCore.
+    float const scaleMod = GetObjectScale();
+    if (CreatureDisplayInfoEntry const* displayInfo = sCreatureDisplayInfoStore.LookupEntry(GetNativeDisplayId()))
+        if (CreatureModelDataEntry const* modelData = sCreatureModelDataStore.LookupEntry(displayInfo->ModelID))
+            if (float const radius = scaleMod * modelData->CollisionWidth * modelData->ModelScale * displayInfo->CreatureModelScale; radius > 0.0f)
+                return radius;
+
+    return DEFAULT_PLAYER_BOUNDING_RADIUS * scaleMod;
 }
 
 void Unit::AddWorldEffect(int32 worldEffectId)

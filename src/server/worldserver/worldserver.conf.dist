@@ -3542,6 +3542,17 @@ PreventRenameCharacterOnCustomization = 0
 Creature.CheckInvalidPosition = 0
 
 #
+#     Creature.RepositionAgainstNpcs
+#        Description: Allow creatures to reposition in melee (circle around their target when
+#                     overlapping another attacker, step back when stuck inside it) also when
+#                     their target is another creature (not only players and pets).
+#                     Disabling it saves CPU in large NPC vs NPC fights.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled, only against players and pets)
+
+Creature.RepositionAgainstNpcs = 1
+
+#
 #     GameObject.CheckInvalidPosition
 #        Description: Check possible invalid position for game objects at startup (WARNING: SLOW WORLD SERVER STARTUP)
 #        Default:     0  - (Do not show)

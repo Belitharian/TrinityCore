@@ -2455,8 +2455,9 @@ class scene_theramore_explosion : public SceneScript
 		MAP_THERAMORE_RUINS     = 5001,
 	};
 
-	// Centre de la zone d'arrivee dans les Ruines de Theramore.
-	const Position Center = { -3002.74f, -4342.11f, 6.044930f, 3.76716f };
+	// Centre de la zone d'arrivee dans les Ruines de Theramore (sur l'ilot,
+	// pres de Jaina, releve en jeu le 2026-11-10).
+	const Position Center = { -3691.46f, -4792.50f, 2.401426f, 1.824495f };
 
 	// Rayon de dispersion des joueurs a l'arrivee.
 	const float Distance = 8.f;

@@ -206,7 +206,7 @@ namespace Movement
             SetFacing(loc.orientation);
 
         args.flags = MoveSplineFlagEnum::Done;
-        unit->m_movementInfo.RemoveMovementFlag(MOVEMENTFLAG_FORWARD);
+        unit->m_movementInfo.RemoveMovementFlag(MovementFlags(MOVEMENTFLAG_FORWARD | MOVEMENTFLAG_BACKWARD)); // Emerald : BACKWARD aussi
         move_spline.onTransport = transport;
         move_spline.Initialize(args);
 

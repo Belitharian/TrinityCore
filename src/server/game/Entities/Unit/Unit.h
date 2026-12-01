@@ -723,6 +723,9 @@ class TC_GAME_API Unit : public WorldObject
         bool IsWithinMeleeRange(Unit const* obj) const { return IsWithinMeleeRangeAt(GetPosition(), obj); }
         bool IsWithinMeleeRangeAt(Position const& pos, Unit const* obj) const;
         float GetMeleeRange(Unit const* target) const;
+        // Emerald (port AzerothCore) : point de melee libre autour de cette unite
+        // pour `attacker` quand il chevauche un autre attaquant. Voir MotionMaster::MoveCircleTarget.
+        bool GetMeleeAttackPoint(Unit* attacker, Position& pos) const;
         virtual SpellSchoolMask GetMeleeDamageSchoolMask(WeaponAttackType attackType = BASE_ATTACK) const = 0;
         bool IsWithinBoundaryRadius(const Unit* obj) const;
         bool m_canDualWield;
@@ -1885,6 +1888,9 @@ class TC_GAME_API Unit : public WorldObject
         void ClearBossEmotes(Optional<uint32> zoneId = {}, Player const* target = nullptr) const;
 
         float GetCollisionHeight() const override;
+        // Emerald (port AzerothCore) : rayon de collision au sol, jamais nul
+        // (BoundingRadius, sinon CollisionWidth du modele, sinon taille joueur).
+        float GetCollisionRadius() const;
         uint32 GetVirtualItemId(uint32 slot) const;
         uint16 GetVirtualItemAppearanceMod(uint32 slot) const;
         void SetVirtualItem(uint32 slot, uint32 itemId, uint16 appearanceModId = 0, uint16 itemVisual = 0);

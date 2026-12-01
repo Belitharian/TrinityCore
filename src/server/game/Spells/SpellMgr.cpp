@@ -3391,6 +3391,20 @@ void SpellMgr::LoadSpellInfoCorrections()
 {
     uint32 oldMSTime = getMSTime();
 
+    // Emerald : auras de posture de combat (`creature_template_combat_stance`) masquees
+    ApplySpellFix({
+        245841, // Caster Revamp - Warlock Ready
+        245843, // Caster Revamp - Mage Ready
+        245848, // Caster Revamp - Druid Ready
+        245849, // Caster Revamp - Shaman Ready
+        245853, // Caster Revamp - Priest1 Ready
+        245854, // Caster Revamp - Priest2 Ready
+        227774  // Global - Replace Stand With Ready Bow (Spawn)
+    }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->Attributes |= SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG;
+    });
+
     // Some spells have no amplitude set
     {
         ApplySpellFix({
@@ -5504,6 +5518,12 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->DurationEntry = sSpellDurationStore.LookupEntry(21);
     });
 
+    // Frostbolt (Purge)
+    ApplySpellFix({ 427863 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
+    });
+
     for (SpellInfo const& s : mSpellInfoMap)
     {
         SpellInfo* spellInfo = &const_cast<SpellInfo&>(s);
@@ -5840,6 +5860,12 @@ void SpellMgr::LoadSpellInfoTargetCaps()
     ApplySpellFix({ 207230 }, [](SpellInfo* spellInfo)
     {
         spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_4, {}, {});
+    });
+
+    // Controlled Instincts (Frost / Arcane) : "Damage reduced beyond 5 targets" (444483 EFFECT_4)
+    ApplySpellFix({ 444487, 444720 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, 444483, EFFECT_4, {}, {});
     });
 
     TC_LOG_INFO("server.loading", ">> Loaded SpellInfo target caps in {} ms", GetMSTimeDiffToNow(oldMSTime));

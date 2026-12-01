@@ -270,9 +270,11 @@ enum BFTMisc
 	SPELL_WATER_BUCKET_AURA             = 42336,    // Seau d'eau : sa propre barre de remplacement (OverrideSpellData 740)
 	SPELL_EVACUATE_OVERRIDE             = 1295294,  // Override Spells : bouton "Evacuer le blesse" pres d'un blesse
 	SPELL_EVACUATE_WOUNDED              = 2000000,  // Evacuer le blesse (spell_theramore_evacuate_wounded)
+	SPELL_THROW_BOULDER                 = 258181,
+    SPELL_ARCANE_DISSOLVE               = 1244360,
+
 	EVACUATE_OVERRIDE_DATA              = 50000,    // OverrideSpellData de SPELL_EVACUATE_OVERRIDE : bouton + seau
 	EVACUATE_ONLY_OVERRIDE_DATA         = 50001,    // Bouton seul, quand le joueur n'a plus le seau (feux eteints)
-	SPELL_THROW_BOULDER                 = 258181,
 
 	// GameObjects
 	GOB_POWDER_BARREL                   = 294148,
@@ -1458,10 +1460,10 @@ Position const KinndyPoint02    = { -3725.93f, -4543.47f, 25.82f, 0.11f }; // Ki
 Position const JainaPoint01     = { -3751.32f, -4438.13f, 30.55f, 0.40f }; // Jaina a la table du conseil (declenche EVENT_THE_COUNCIL)
 Position const JainaPoint02     = { -3731.47f, -4547.05f, 27.11f, 0.25f }; // Jaina sur la place, phase ALittleHelp
 Position const JainaPoint03     = { -3658.39f, -4372.87f,  9.35f, 0.69f }; // Jaina sur la ligne de front (porte est)
-Position const JainaPoint05     = { -3747.73f, -4447.16f, 64.91f, 3.83f }; // Jaina au sommet de la tour (RetrieveRhonin)
+Position const JainaPoint05     = { -3760.76f, -4439.07f, 64.94f, 4.231f }; // Jaina au sommet de la tour (RetrieveRhonin) : sa place dans la scene de l'explosion (12.1.7, plan 1110)
 Position const JainaPoint06     = { -3619.56f, -4461.36f, 13.62f, 2.96f }; // Jaina a la table de banquet (WaitForAmara)
 Position const RhoninPoint01    = { -3622.97f, -4461.50f, 13.62f, 0.44f }; // Rhonin a la table de banquet
-Position const RhoninPoint02    = { -3744.36f, -4453.88f, 64.98f, 5.41f }; // Rhonin au sommet de la tour, en train de canaliser
+Position const RhoninPoint02    = { -3767.95f, -4451.37f, 65.00f, 4.263f }; // Rhonin au sommet de la tour, en train de canaliser : sa place dans la scene de l'explosion (12.1.7)
 Position const PainedPoint01    = { -3747.93f, -4442.05f, 30.54f, 1.54f }; // Pained a la table du conseil
 Position const PainedPoint02    = { -3660.60f, -4372.12f,  9.36f, 0.68f }; // Pained aux cotes de Jaina, porte principale (bataille)
 Position const PainedPoint03    = { -3659.07f, -4365.56f, 10.06f, 0.14f }; // Peine recule depuis Thalen
@@ -1469,7 +1471,7 @@ Position const TervoshPoint01   = { -3720.83f, -4551.10f, 25.82f, 1.35f }; // Te
 Position const KalecgosPoint01  = { -3730.39f, -4550.39f, 27.11f, 0.54f }; // Kalecgos sur la place, phase Evacuation
 Position const PortalPoint01    = { -3712.42f, -4539.62f, 25.82f, 3.59f }; // Portail de Dalaran (arrivee des archimages)
 Position const PortalPoint02    = { -3783.51f, -4171.07f,  7.77f, 4.73f }; // Portail d'Orgrimmar (arrivee de la Horde)
-Position const PortalPoint03    = { -3750.82f, -4449.65f, 64.90f, 0.63f }; // Portail de Stormwind au sommet de la tour (Rhonin le detourne vers un ilot)
+Position const PortalPoint03    = { -3759.50f, -4437.89f, 64.94f, 4.215f }; // Portail du sommet de la tour (Rhonin le detourne vers un ilot) : portail de la scene de l'explosion (12.1.7, plan 1140)
 Position const HedricPoint01    = { -3717.79f, -4522.24f, 25.82f, 5.16f }; // Hedric sur la place, phase Evacuation
 Position const HedricPoint02    = { -3725.24f, -4540.07f, 25.82f, 5.98f }; // Hedric recule devant le portail de Dalaran
 Position const HedricPoint03    = { -3625.58f, -4447.94f, 14.24f, 4.99f }; // Hedric a la table de banquet
@@ -1479,6 +1481,7 @@ Position const ThalenPoint02    = { -3728.51f, -4555.08f,  4.74f, 2.78f }; // Ce
 Position const TablePoint01     = { -3627.93f, -4459.00f, 13.62f, 2.60f }; // Table de banquet invoquee pour le repas
 Position const TheramorePoint01 = { -3753.48f, -4444.54f, 90.07f, 0.00f }; // Centre du cercle de vol de Kalecgos dragon
 Position const VereesaPoint01   = { -3703.94f, -4555.59f, 25.82f, 3.61f }; // Vereesa Windrunner devant le portail
+Position const TheramoreUnder   = { -3744.78f, -4437.85f, 27.47f, 0.83f }; // Position undermap
 
 // =========================================================================
 // Helpers

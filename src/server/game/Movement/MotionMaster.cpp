@@ -25,6 +25,7 @@
 #include "MapUtils.h"
 #include "Memory.h"
 #include "MoveSpline.h"
+#include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
@@ -845,6 +846,51 @@ void MotionMaster::MoveBackward(uint32 id, Position const& pos,
         speed, speedSelectionMode, faceTarget));
 }
 
+// Emerald - port de MotionMaster::MoveCircleTarget (AzerothCore)
+void MotionMaster::MoveCircleTarget(Unit* target)
+{
+    if (!target)
+        return;
+
+    Position pos;
+    if (!target->GetMeleeAttackPoint(_owner, pos))
+        return;
+
+    // AC marche ; en courant le placement est plus vif et plus naturel en combat
+    Movement::MoveSplineInit init(_owner);
+    init.MoveTo(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), false);
+    init.SetWalk(false);
+    init.SetFacing(target);
+    init.Launch();
+}
+
+// Emerald - port de MotionMaster::MoveBackwards (AzerothCore)
+void MotionMaster::MoveBackwards(Unit* target, float dist)
+{
+    if (!target)
+        return;
+
+    // Point a `dist` de la cible, sur l'axe cible -> owner
+    float const angle = target->GetAbsoluteAngle(_owner);
+    float const travel = dist - target->GetExactDist2d(_owner);
+    if (travel <= 0.1f)
+        return;
+
+    // Trajet valide depuis la position de l'owner (collisions, Z du sol).
+    // Bloque par un mur : on ne bouge pas, comme le CanReachPositionAndGetValidCoords d'AC.
+    Position pos = _owner->GetPosition();
+    _owner->MovePositionToFirstCollision(pos, travel, angle - _owner->GetOrientation());
+    if (_owner->GetExactDist2d(pos) < travel * 0.5f)
+        return;
+
+    Movement::MoveSplineInit init(_owner);
+    init.MoveTo(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), false);
+    init.SetWalk(true);
+    init.SetFacing(target);
+    init.SetBackward();
+    init.Launch();
+}
+
 void MotionMaster::MoveJump(uint32 id, Position const& pos, std::variant<std::monostate, float, Milliseconds> speedOrTime /*= {}*/,
     Optional<float> minHeight /*= {}*/, Optional<float> maxHeight /*= {}*/,
     MovementFacingTarget const& facing /*= {}*/, bool orientationFixed, bool unlimitedSpeed /*= false*/, Optional<float> speedMultiplier /*= {}*/,
@@ -916,6 +962,69 @@ void MotionMaster::MoveJump(uint32 id, Position const& pos, std::variant<std::mo
 
     GenericMovementGenerator* movement = new GenericMovementGenerator(std::move(initializer), EFFECT_MOTION_TYPE, id,
         { .ArrivalSpellId = arrivalSpellId, .ArrivalSpellTarget = arrivalSpellTargetGuid, .ScriptResult = std::move(scriptResult) });
+    movement->Priority = MOTION_PRIORITY_HIGHEST;
+    movement->BaseUnitState = UNIT_STATE_JUMPING;
+    Add(movement);
+}
+
+void MotionMaster::MoveJumpInPlace(uint32 id, Unit const* faceTarget /*= nullptr*/, float speedZ /*= SPEED_PLAYER_JUMP*/)
+{
+    if (speedZ <= 0.0f || _owner->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_JUMPING) || _owner->IsFlying())
+        return;
+
+    // Cible regardee pendant le saut : celle passee en parametre, sinon la
+    // cible actuelle ; sans aucune, l'unite garde son orientation.
+    if (!faceTarget)
+        faceTarget = _owner->GetVictim();
+    if (faceTarget == _owner)
+        faceTarget = nullptr;
+
+    TC_LOG_DEBUG("movement.motionmaster", "MotionMaster::MoveJumpInPlace: '{}', jumps in place (Id: {}, speedZ: {}, facing: {})", _owner->GetGUID(), id, speedZ,
+        faceTarget ? faceTarget->GetGUID().ToString() : "none");
+
+    // Balistique du saut joueur : v0 vertical, gravite du client.
+    float const duration = 2.0f * speedZ / Movement::gravity;
+    float const height = speedZ * speedZ / (2.0f * Movement::gravity);
+
+    // Un spline de longueur nulle passe par ParabolicInPlaceInitializer, qui
+    // impose duree = temps de chute de `height` : le saut irait deux fois trop
+    // vite (acceleration 4g). On decale donc l'arrivee de quelques centimetres
+    // vers l'avant : la duree vient de longueur / vitesse, et l'acceleration
+    // calculee par MoveSpline (8h / T^2) retombe exactement sur la gravite.
+    // Le decalage doit rester >= 0,1 yard : en dessous, un spline 2 points
+    // avec facing impose est un "facing only" (cf. MoveSpline::splineIsFacingOnly,
+    // meme regle cote client) et le client se contente de tourner l'unite,
+    // sans saut. Le decalage est pris dans l'axe de la cible (ou du regard) :
+    // meme si le facing etait ignore, l'unite se tournerait du bon cote.
+    constexpr float NUDGE = 0.12f;
+    float const orientation = faceTarget ? _owner->GetAbsoluteAngle(faceTarget) : _owner->GetOrientation();
+    Position const dest(_owner->GetPositionX() + NUDGE * std::cos(orientation),
+        _owner->GetPositionY() + NUDGE * std::sin(orientation),
+        _owner->GetPositionZ(), orientation);
+    float const speedXY = NUDGE / duration;
+
+    // Le spline est lance a l'Update suivant : on garde le GUID plutot que le
+    // pointeur, la cible pouvant disparaitre d'ici la.
+    ObjectGuid const faceGuid = faceTarget ? faceTarget->GetGUID() : ObjectGuid::Empty;
+    Unit* owner = _owner;
+
+    std::function<void(Movement::MoveSplineInit&)> initializer = [=](Movement::MoveSplineInit& init)
+    {
+        init.MoveTo(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), false);
+        init.SetParabolic(height, 0);
+        init.SetVelocity(speedXY);
+        if (!faceGuid.IsEmpty())
+        {
+            // Suit la cible pendant tout le saut
+            if (Unit const* target = ObjectAccessor::GetUnit(*owner, faceGuid))
+                init.SetFacing(target);
+            else
+                init.SetFacing(orientation);
+        }
+        init.SetJumpOrientationFixed(true);
+    };
+
+    GenericMovementGenerator* movement = new GenericMovementGenerator(std::move(initializer), EFFECT_MOTION_TYPE, id);
     movement->Priority = MOTION_PRIORITY_HIGHEST;
     movement->BaseUnitState = UNIT_STATE_JUMPING;
     Add(movement);

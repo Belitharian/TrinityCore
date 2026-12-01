@@ -34,9 +34,7 @@
 // Constantes de gameplay et cosmetiques
 // =========================================================================
 constexpr float CREATURE_BOUNDING_RADIUS        = 36.0f;     // Bounding applique a chaque NPC du scenario (range de targeting)
-constexpr float KALECGOS_WALK_SPEED_RATE        = 0.6f;      // Kalecgos marche lentement pour synchroniser avec le dialogue de Jaina
-constexpr float KALECGOS_BACK_OFF_DISTANCE      = 3.0f;      // Kalecgos recule quand Jaina lance sa teleportation...
-constexpr float KALECGOS_BACK_OFF_SPEED         = 0.8f;      // ... lentement (m/s)
+constexpr float KALECGOS_WALK_SPEED_RATE        = 0.6f;      // Kalecgos marche lentement pour synchroniser avec le dialogue de Jaina (scene de l'ilot)
 constexpr float DUMMY_SCALE_SMALL               = 0.6f;      // Echelle initiale du dummy de l'iris (avant le sceau)
 constexpr float DUMMY_SCALE_LARGE               = 5.0f;      // Echelle finale : l'iris rayonne de l'essence de Jaina
 constexpr float JAINA_TRIGGER_DISTANCE          = 10.0f;     // Distance de declenchement sur l'ilot
@@ -179,6 +177,15 @@ enum RFTTalks
 //   Chef des pillards (65442) groupe 2 - "Petite dame... sais pas comment toi survivre..."
 
 // =========================================================================
+// Scenes de dialogue (scenes client Lua, sql/custom/scenes/ruins_of_theramore,
+// ScriptName scene_bft_dialogue commun aux deux scenarios de Theramore)
+// =========================================================================
+enum RFTScenes
+{
+	SCENE_RFT_ISLE                      = 500012,   // L'ilot : Kalecgos rejoint Jaina, "ne me suivez pas"
+};
+
+// =========================================================================
 // Sorts utilises dans le scenario (cosmetiques)
 // =========================================================================
 enum RFTSpells
@@ -188,20 +195,17 @@ enum RFTSpells
 	SPELL_ALUNETH_FREED_EXPLOSION       = 225253,
 	SPELL_ALUNETH_DRINKS                = 212220,
 	SPELL_SHIMMERDUST                   = 278917,
-	SPELL_SKYBOX_EFFECT_ENTRANCE        = 148137,    // Skybox de l'ilot
-	SPELL_ARCANE_WAVE                   = 275167,    // "Ping Jaina" (dummy) avec le visuel de Time Stop 208944 (hotfix XSV 600000)
-	SPELL_BURNING                       = 282051,
+	SPELL_SKYBOX_EFFECT_ENTRANCE        = 148137,   // Skybox de l'ilot
+	SPELL_ARCANE_WAVE                   = 275167,   // "Ping Jaina" (dummy) avec le visuel de Time Stop 208944 (hotfix XSV 600000)
 	SPELL_ARCANE_CHANNELING             = 294676,
 	SPELL_EMPOWERED_SUMMON              = 303681,
-	SPELL_SKYBOX_EFFECT_RUINS           = 310302,    // Skybox des ruines
-	SPELL_GLACIAL_SPIKE_COSMETIC        = 346559,
     SPELL_KINNDY_DUST                   = 430829,
-	SPELL_ARCANE_DEBUFF_VISUAL          = 436058,    // Aussi : pillards affaiblis par l'onde arcanique de Jaina
+	SPELL_ARCANE_DEBUFF_VISUAL          = 436058,   // Aussi : pillards affaiblis par l'onde arcanique de Jaina
 	SPELL_COSMETIC_ARCANE_ENERGY        = 1233488,
 	SPELL_COSMETIC_PURPLE_VERTEX_STATE  = 1247717,
-	SPELL_BLOOD_STAIN                   = 1289233,   // [DNT]Blood Stain : flaque de sang sous le cadavre
+	SPELL_BLOOD_STAIN                   = 1289233,  // [DNT]Blood Stain : flaque de sang sous le cadavre
 	SPELL_COSMETIC_ARCANE_DISSOLVE      = 1244360,
-	SPELL_DROWNED_ANIM                  = 1244365,    // Animation de noye : le soldat qui flotte
+	SPELL_DROWNED_ANIM                  = 1244365,  // Animation de noye : le soldat qui flotte
 };
 
 // =========================================================================
@@ -210,10 +214,14 @@ enum RFTSpells
 enum RFTMisc
 {
 	// GameObjects
-	GOB_BROKEN_GLASS                    = 349872,   // L'eclat du miroir de communication de Jaina
+	GOB_BROKEN_GLASS                    = 266093,   // L'eclat du miroir de communication de Jaina
 	GOB_PORTAL_TO_STORMWIND             = 353823,
-	GOB_LOST_PAGE                       = 620533,   // Pages de la bibliotheque de Jaina
+	GOB_LOST_PAGE                       = 1550024,  // Pages de la bibliotheque de Jaina (GO maison, modele worgen_paper_04 ; remplace 620533)
 	GOB_THERAMORE_BANNER                = 214965,   // Etendard pille (go_theramore_banner)
+
+	// Groupes de spawn (spawn_group_template)
+	SPAWN_GROUP_MANA_BOMB               = 50003,    // Bombe activee : globe complet et fumee, au fond du cratere (manuel)
+	SPAWN_GROUP_MANA_BOMB_DEFUSED       = 50004,    // Bombe desactivee : le corps seul (geoset 0), apres le sceau (manuel)
 
 	// Data IDs internes a npc_jaina_ruins::SetData
 	DATA_CANCEL_GROUP                   = 2,
@@ -480,11 +488,8 @@ WaypointPath const KalecgosPath01 =
 {
 	1,
 	{
-		{ 0, -3044.71f, -4328.60f, 7.38f, 0.64f },
-		{ 1, -3040.14f, -4325.38f, 6.72f, 0.55f },
-		{ 2, -3031.74f, -4324.43f, 7.66f, 5.94f },
-		{ 3, -3024.75f, -4327.67f, 7.68f, 5.77f },
-		{ 4, -3013.87f, -4332.47f, 7.10f, 4.84f }
+		{ 0, -3664.38f, -4762.37f, 1.84f, 3.35f },   // KalecgosPoint01 (spawn)
+		{ 1, -3677.29f, -4765.66f, 1.37f, 2.65f }    // arrivee pres de Jaina (releve en jeu)
 	},
 	WaypointMoveType::Run
 };
@@ -493,9 +498,10 @@ WaypointPath const KalecgosPath01 =
 // Positions clefs du scenario
 // =========================================================================
 // Ilot
-const Position JainaPoint01         = { -3012.72f, -4340.22f,   6.64f, 1.70f }; // Jaina sur l'ilot apres la bataille
-const Position KalecgosPoint01      = { -3044.71f, -4328.60f,   7.38f, 0.64f }; // Spawn de Kalecgos a l'ilot
-const Position KalecgosPoint02      = { -3013.10f, -4336.91f,   6.77f, 4.82f }; // Position finale de Kalecgos avant teleport
+const Position JainaPoint01         = { -3688.73f, -4760.05f,   0.93f, 1.98f }; // Jaina sur l'ilot apres la bataille (elle ne bouge pas pendant la scene)
+const Position KalecgosPoint01      = { -3664.38f, -4762.37f,   1.84f, 3.35f }; // Spawn de Kalecgos a l'ilot
+const Position KalecgosPoint02      = { -3682.75f, -4762.63f,   1.35f, 2.68f }; // Kalecgos s'avance jusqu'a Jaina
+const Position KalecgosBackOffPoint = { -3679.99f, -4763.82f,   1.35f, 2.74f }; // Il recule de 3 m devant sa teleportation, face a elle
 
 // Ruines
 const Position JainaArrivalPoint    = { -3629.21f, -4344.32f,   2.39f, 3.58f }; // Jaina se teleporte ici (les joueurs aussi, juste apres)
@@ -509,7 +515,7 @@ const Position IrisPoint            = { -3698.69f, -4467.94f, -20.87f, 3.55f }; 
 const Position HealerCorpsePoint    = { -3680.34f, -4391.30f,   4.57f };        // Fidele et son blesse (debut du parcours)
 const Position RiderCorpsePoint     = { -3694.79f, -4357.43f,  11.44f };        // Le cavalier et son cheval
 const Position SoldiersCorpsePoint  = { -3710.80f, -4341.20f,  10.62f };        // Les soldats tombes l'arme au fourreau
-const Position LostPagePoint        = { -3731.54f, -4325.81f,   9.89f };        // Page de sa bibliotheque (GO 620533)
+const Position LostPagePoint        = { -3731.54f, -4325.81f,   9.89f };        // Page de sa bibliotheque (GO 1550024)
 const Position ThaddusCorpsePoint   = { -3800.50f, -4400.87f,  11.37f };        // Thaddus Coup-Robuste (Horran git plus loin)
 const Position AdenCorpsePoint      = { -3836.44f, -4402.62f,  17.59f };        // Le lieutenant Aden, sur le toit
 

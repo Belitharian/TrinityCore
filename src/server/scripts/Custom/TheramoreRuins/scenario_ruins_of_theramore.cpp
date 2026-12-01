@@ -3,9 +3,12 @@
  *
  * Deroule d'apres Tides of War (voir ruins_of_theramore.h pour les etapes) :
  *
- *   Ilot (events 1-19)
- *     Kalecgos rejoint Jaina, elle refuse de l'ecouter et se teleporte seule.
- *     Kalec envoie les joueurs a sa suite (EVENT_HELP_KALECGOS).
+ *   Ilot (scene SCENE_RFT_ISLE, puis events 1-2)
+ *     Kalecgos rejoint Jaina, elle refuse de l'ecouter et se teleporte seule :
+ *     scene client (Lua, sql/custom/scenes/ruins_of_theramore) jouee par
+ *     CustomScenario::DialogueSceneDirector, comme les dialogues de la
+ *     Bataille de Theramore. A sa fin, Jaina reapparait dans les ruines et
+ *     les joueurs la suivent (EVENT_HELP_KALECGOS).
  *
  *   Parcours (events 100-149)
  *     Jaina marche de lieu en lieu (RFTLegs). A chaque arret elle joue sa scene,
@@ -22,6 +25,9 @@
  *     a genoux, Jaina l'acheve (events 400-405).
  *
  *   Docks, cratere, sortie (events 500-702)
+ *
+ * En CUSTOM_DEBUG, la scene de l'ilot n'est pas jouee : sa fin s'applique
+ * aussitot.
  *
  * Chaque bloc enchaine ses events par Next() (eventId + 1). Les blocs ne se
  * suivent pas : ils demarrent a l'arrivee d'un trajet de Jaina (OnJainaArrived)
@@ -42,6 +48,7 @@
 #include "ScriptMgr.h"
 #include "ScriptedCreature.h"
 #include "SpellAuras.h"
+#include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "Weather.h"
 #include "ruins_of_theramore.h"
@@ -107,32 +114,28 @@ enum RFTCreatureGroups : uint32
 };
 
 // =========================================================================
+// Scenes de dialogue
+// =========================================================================
+// Signaux propres a chaque scene, dans l'ordre ou la scene les envoie (c'est
+// aussi l'ordre dans lequel CUSTOM_DEBUG les rejoue), et duree au-dela de
+// laquelle le serveur coupe la scene d'un client qui ne repond plus.
+namespace RFTSceneData
+{
+	constexpr char const* IsleCues[] = { "Aluneth", "AlunethFreed" };
+
+	constexpr CustomScenario::DialogueScene Isle = { SCENE_RFT_ISLE, IsleCues, 5min };
+}
+
+// =========================================================================
 // Identifiants des evenements internes de l'EventMap
 // =========================================================================
 // Dans un bloc, l'ordre numerique est SIGNIFICATIF : Next() incremente eventId
 // de 1. Les blocs (100, 200...) sont lances explicitement.
 enum RFTEvents : uint32
 {
-	// Ilot
-	EVT_ISLE_JAINA_WALK             = 1,    // Jaina marche jusqu'a JainaPoint01
-	EVT_ISLE_KALECGOS_GREET         = 2,    // "Jaina ?"
-	EVT_ISLE_JAINA_TALK_01          = 3,
-	EVT_ISLE_JAINA_TALK_02          = 4,
-	EVT_ISLE_KALECGOS_MOVE          = 5,    // "Vous n'y etes pour rien" + Kalec avance
-	EVT_ISLE_JAINA_TALK_03          = 6,
-	EVT_ISLE_KALECGOS_TALK_03       = 7,
-	EVT_ISLE_JAINA_TALK_04          = 8,
-	EVT_ISLE_KALECGOS_TALK_04       = 9,
-	EVT_ISLE_JAINA_TALK_05          = 10,
-	EVT_ISLE_KALECGOS_TALK_05       = 11,
-	EVT_ISLE_KALECGOS_TALK_06       = 12,
-	EVT_ISLE_JAINA_TALK_06          = 13,   // "Ne me suivez pas."
-	EVT_ISLE_ECHO_OF_ALUNETH        = 14,   // Jaina lance sa teleportation
-	EVT_ISLE_ALUNETH_FREED          = 15,   // Explosion arcanique, Jaina se dissout
-	EVT_ISLE_JAINA_HIDE             = 16,
-	EVT_ISLE_TELEPORT_PREP          = 17,   // Point d'entree DEBUG - Kalec : "mais vous oui"
-	EVT_ISLE_JAINA_ARRIVES          = 18,   // Jaina apparait dans les ruines et court
-	EVT_ISLE_TELEPORT_PLAYERS       = 19,   // Les joueurs la suivent
+	// Ilot : apres la scene SCENE_RFT_ISLE
+	EVT_ISLE_JAINA_ARRIVES          = 1,    // Jaina apparait dans les ruines et court
+	EVT_ISLE_TELEPORT_PLAYERS       = 2,    // Les joueurs la suivent
 
 	// Parcours
 	EVT_TRAIL_WAIT_PLAYERS          = 100,  // S'auto-replanifie tant que personne n'a rejoint Jaina
@@ -198,10 +201,10 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 	{
 	}
 
-	struct scenario_ruins_of_theramore_InstanceScript : public InstanceScript
+	struct scenario_ruins_of_theramore_InstanceScript : public InstanceScript, public CustomScenario::DialogueSceneHost
 	{
 		scenario_ruins_of_theramore_InstanceScript(InstanceMap* map) : InstanceScript(map),
-			eventId(EVT_ISLE_JAINA_WALK), phase(RFTPhases::FindJaina_Isle),
+			eventId(EVT_ISLE_JAINA_ARRIVES), phase(RFTPhases::FindJaina_Isle),
 			pendingLeg(RFTLegs::Max), cleaningDone(false), warlordKneeling(false), finisherStarted(false), lootersCredited(0)
 		{
 			SetHeaders(DataHeader);
@@ -213,13 +216,14 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		static constexpr CustomScenario::PhaseAura PhaseAuras[] =
 		{
 			{ SPELL_SKYBOX_EFFECT_ENTRANCE, 0,                         (uint32)RFTPhases::Trail },
-			{ SPELL_SKYBOX_EFFECT_RUINS,    (uint32)RFTPhases::Trail,  CustomScenario::PhaseAura::ToEnd }
 		};
 
 		// =================================================================
 		// Etat interne
 		// =================================================================
 		EventMap events;
+		TaskScheduler scheduler;              // Taches ponctuelles (PNJ rendu visible apres un teleport)
+		CustomScenario::DialogueSceneDirector scenes;   // Scenes de dialogue en cours
 		CustomScenario::DialogueClock dialogue;   // Temps de parole : Next() attend la fin de la replique
 		uint32 eventId;                       // Dernier event execute (sert a Next() pour planifier eventId+1)
 		RFTPhases phase;
@@ -244,14 +248,39 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 			return 0U;
 		}
 
+		// Le coeur de la bombe pulse au fond du cratere jusqu'au sceau de l'iris.
+		// Groupe manuel : un groupe automatique sans condition reviendrait au
+		// changement d'etape (Map::UpdateSpawnGroupConditions).
+		void Create() override
+		{
+			InstanceScript::Create();
+			instance->SpawnGroupSpawn(SPAWN_GROUP_MANA_BOMB, true);
+		}
+
 		void OnPlayerEnter(Player* player) override
 		{
 			CustomScenario::SyncPhaseAuras(player, (uint32)phase, PhaseAuras);
+
+			// Reconnexion pendant une scene de dialogue : elle reprend pour lui
+			// a la replique ou il l'avait quittee, apres l'ecran de chargement.
+			player->m_Events.AddEventAtOffset([player]()
+			{
+				if (!player->IsInWorld() || player->GetMapId() != 5001)
+					return;
+				if (auto* host = dynamic_cast<CustomScenario::DialogueSceneHost*>(player->GetInstanceScript()))
+					host->GetDialogueScenes().OnPlayerEnter(player);
+			}, 3s);
 		}
 
 		void OnPlayerLeave(Player* player) override
 		{
 			CustomScenario::RemovePhaseAuras(player, PhaseAuras);
+			scenes.OnPlayerLeave(player);
+		}
+
+		CustomScenario::DialogueSceneDirector& GetDialogueScenes() override
+		{
+			return scenes;
 		}
 
 		void SetData(uint32 dataId, uint32 value) override
@@ -338,24 +367,15 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 			}
 		}
 
-		// 5012 : Kalecgos arrive et la cinematique de l'ilot demarre.
+		// 5012 : Kalecgos arrive et la scene de l'ilot demarre. Le vrai Kalecgos
+		// ne suit pas son chemin : son acteur le fait dans la scene (le path 1
+		// de npc_kalecgos_theramore le ferait d'ailleurs disparaitre).
 		void OnCriteriaFindJainaIsle()
 		{
-			instance->SummonCreature(NPC_KALECGOS, KalecgosPoint01);
-			if (Creature* kalecgos = GetKalecgos())
-			{
+			if (Creature* kalecgos = instance->SummonCreature(NPC_KALECGOS, KalecgosPoint01))
 				kalecgos->SetUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
-
-				kalecgos->GetMotionMaster()->MovePath(KalecgosPath01, false);
-			}
 			SetData(DATA_SCENARIO_PHASE, (uint32)RFTPhases::FindJaina_Isle_Valided);
-
-			// En DEBUG on saute directement a la fin de la cinematique.
-			#ifdef CUSTOM_DEBUG
-				events.ScheduleEvent(EVT_ISLE_TELEPORT_PREP, 1s);
-			#else
-				events.ScheduleEvent(EVT_ISLE_JAINA_WALK, 1s);
-			#endif
+			PlayIsleScene();
 		}
 
 		// 5014 : Jaina a ramasse l'eclat. Les pillards apparaissent en train de
@@ -411,9 +431,6 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 					break;
 				case NPC_DEAD_ROKNAH_TROOP:
 					FeignDeath(creature);
-					// 50% des cadavres ont un effet visuel aleatoire (glace ou feu).
-					if (roll_chance(50))
-						creature->AddAura(RAND(SPELL_GLACIAL_SPIKE_COSMETIC, SPELL_BURNING), creature);
 					break;
 				case NPC_GENERAL_TIRAS_ALAN:
 				case NPC_ADMIRAL_AUBREY:
@@ -507,28 +524,13 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		void Update(uint32 diff) override
 		{
 			events.Update(diff);
+			scheduler.Update(diff);
+			scenes.Update(instance, Milliseconds(diff));
 			dialogue.Reset();
 
 			switch (eventId = events.ExecuteEvent())
 			{
 				#pragma region ISLE
-				case EVT_ISLE_JAINA_WALK:       HandleIsleJainaWalk();        break;
-				case EVT_ISLE_KALECGOS_GREET:   HandleIsleKalecgosGreet();    break;
-				case EVT_ISLE_JAINA_TALK_01:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_01,    9s);  break;
-				case EVT_ISLE_JAINA_TALK_02:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_02,    16s); break;
-				case EVT_ISLE_KALECGOS_MOVE:    HandleIsleKalecgosMove();     break;
-				case EVT_ISLE_JAINA_TALK_03:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_03,    6s);  break;
-				case EVT_ISLE_KALECGOS_TALK_03: TalkAndNext(GetKalecgos(), SAY_ISLE_KALECGOS_03, 5s);  break;
-				case EVT_ISLE_JAINA_TALK_04:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_04,    8500ms); break;
-				case EVT_ISLE_KALECGOS_TALK_04: TalkAndNext(GetKalecgos(), SAY_ISLE_KALECGOS_04, 9s);  break;
-				case EVT_ISLE_JAINA_TALK_05:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_05,    3s);  break;
-				case EVT_ISLE_KALECGOS_TALK_05: TalkAndNext(GetKalecgos(), SAY_ISLE_KALECGOS_05, 9500ms);  break;
-				case EVT_ISLE_KALECGOS_TALK_06: TalkAndNext(GetKalecgos(), SAY_ISLE_KALECGOS_06, 8s);  break;
-				case EVT_ISLE_JAINA_TALK_06:    TalkAndNext(GetJaina(),    SAY_ISLE_JAINA_06,    13500ms); break;
-				case EVT_ISLE_ECHO_OF_ALUNETH:  HandleIsleEchoOfAluneth();    break;
-				case EVT_ISLE_ALUNETH_FREED:    HandleIsleAlunethFreed();     break;
-				case EVT_ISLE_JAINA_HIDE:       HandleIsleJainaHide();        break;
-				case EVT_ISLE_TELEPORT_PREP:    HandleIsleTeleportPrep();     break;
 				case EVT_ISLE_JAINA_ARRIVES:    HandleIsleJainaArrives();     break;
 				case EVT_ISLE_TELEPORT_PLAYERS: HandleIsleTeleportPlayers();  break;
 				#pragma endregion
@@ -565,25 +567,25 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 
 				#pragma region LAST_SURVIVOR
 				case EVT_FINISHER_WALK:         MoveJaina(RFTLegs::Finisher); break;
-				case EVT_FINISHER_JAINA_01:     TalkAndNext(GetJaina(),   SAY_FINISHER_JAINA_01, 6500ms); break;
+				case EVT_FINISHER_JAINA_01:     TalkAndNext(GetJaina(),   SAY_FINISHER_JAINA_01, 7500ms); break;
 				case EVT_FINISHER_WARLORD:      TalkAndNext(GetWarlord(), SAY_FINISHER_WARLORD,  4s); break;
-				case EVT_FINISHER_JAINA_02:     TalkAndNext(GetJaina(),   SAY_FINISHER_JAINA_02, 9s); break;
+				case EVT_FINISHER_JAINA_02:     TalkAndNext(GetJaina(),   SAY_FINISHER_JAINA_02, 8500ms); break;
 				case EVT_FINISHER_STAB:         HandleFinisherStab();         break;
 				case EVT_FINISHER_KILL:         HandleFinisherKill();         break;
 				#pragma endregion
 
 				#pragma region BACK_TO_SENDER
 				case EVT_DOCKS_WALK:            MoveJaina(RFTLegs::Docks);    break;
-				case EVT_DOCKS_TALK_01:         TalkAndNext(GetJaina(), SAY_DOCKS_JAINA_01, 5s); break;
+				case EVT_DOCKS_TALK_01:         TalkAndNext(GetJaina(), SAY_DOCKS_JAINA_01, 6s); break;
 				case EVT_DOCKS_TALK_02:         TalkAndNext(GetJaina(), SAY_DOCKS_JAINA_02, 3s); break;
 				case EVT_DOCKS_LEAVE:           MoveJaina(RFTLegs::CraterRim); break;
-				case EVT_CRATER_RIM_TALK:       TalkAndNext(GetJaina(), SAY_CRATER_RIM_JAINA, 4s); break;
+				case EVT_CRATER_RIM_TALK:       TalkAndNext(GetJaina(), SAY_CRATER_RIM_JAINA, 7s); break;
 				case EVT_CRATER_DESCEND:        MoveJaina(RFTLegs::CraterBottom); break;
-				case EVT_IRIS_TALK_01:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_01, 5s); break;
+				case EVT_IRIS_TALK_01:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_01, 5500ms); break;
 				case EVT_IRIS_CHANNEL:          HandleIrisChannel();          break;
-				case EVT_IRIS_TALK_02:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_02, 3500ms); break;
+				case EVT_IRIS_TALK_02:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_02, 5s); break;
 				case EVT_IRIS_SEAL:             HandleIrisSeal();             break;
-				case EVT_IRIS_TALK_03:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_03, 4s); break;
+				case EVT_IRIS_TALK_03:          TalkAndNext(GetJaina(), SAY_IRIS_JAINA_03, 5500ms); break;
 				case EVT_IRIS_SEALED:           HandleIrisSealed();           break;
 				#pragma endregion
 
@@ -717,107 +719,99 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		// =================================================================
 		// Ilot
 		// =================================================================
-
-		void HandleIsleJainaWalk()
+		// La scene remplace Jaina et Kalecgos par ses acteurs : au signal
+		// "Ready", les vrais PNJ sont masques a la place de depart de leur
+		// acteur. Les visuels de la teleportation de Jaina sont lances par le
+		// serveur (signaux "Aluneth" et "AlunethFreed"), au point ou son acteur
+		// s'est arrete.
+		void PlayIsleScene()
 		{
-			if (Creature* jaina = GetJaina())
-			{
-				jaina->SetWalk(true);
-				jaina->SetUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
-				jaina->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_NONE, JainaPoint01, true, JainaPoint01.GetOrientation());
-			}
-			Next(3s);
-		}
+			// En debug, la scene est sautee : sa fin s'applique aussitot.
+			#ifdef CUSTOM_DEBUG
+				bool const skip = true;
+			#else
+				bool const skip = false;
+			#endif
 
-		void HandleIsleKalecgosGreet()
-		{
-			Creature* jaina = GetJaina();
-			Creature* kalecgos = GetKalecgos();
-			if (jaina && kalecgos)
+			scenes.Play(instance, RFTSceneData::Isle, [this](std::string_view cue)
 			{
-				Talk(kalecgos, SAY_ISLE_KALECGOS_01);
-				kalecgos->SetWalk(true);
-				kalecgos->SetTarget(jaina->GetGUID());
-				jaina->SetTarget(kalecgos->GetGUID());
-			}
-			Next(2s);
-		}
-
-		void HandleIsleKalecgosMove()
-		{
-			if (Creature* kalecgos = GetKalecgos())
-			{
-				Talk(kalecgos, SAY_ISLE_KALECGOS_02);
-				kalecgos->SetSpeedRate(MOVE_WALK, KALECGOS_WALK_SPEED_RATE);
-				kalecgos->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_NONE, KalecgosPoint02, true, KalecgosPoint02.GetOrientation());
-			}
-			Next(19s);
-		}
-
-		// Jaina lance sa teleportation (l'echo d'Aluneth sert de visuel).
-		void HandleIsleEchoOfAluneth()
-		{
-			if (Creature* jaina = GetJaina())
-			{
-				if (TempSummon* trigger = instance->SummonCreature(WORLD_TRIGGER, jaina->GetPosition(), nullptr, 10s))
-					trigger->CastSpell(trigger, SPELL_ECHO_OF_ALUNETH_SPAWN, true);
-
-				// Kalec recule lentement devant la magie de Jaina, sans la quitter des yeux.
-				if (Creature* kalecgos = GetKalecgos())
+				if (cue == CustomScenario::SceneCue::Ready)
 				{
-					Position dest = kalecgos->GetPosition();
-					kalecgos->MovePositionToFirstCollision(dest, KALECGOS_BACK_OFF_DISTANCE,
-						jaina->GetAbsoluteAngle(kalecgos) - kalecgos->GetOrientation());
-					kalecgos->GetMotionMaster()->MoveBackward(MOVEMENT_INFO_POINT_NONE, dest, jaina, KALECGOS_BACK_OFF_SPEED);
+					HideForScene(GetJaina(), JainaPoint01);
+					HideForScene(GetKalecgos(), KalecgosPoint01);
 				}
-			}
-			Next(6s);
+				else if (cue == "Aluneth")
+				{
+					if (TempSummon* trigger = instance->SummonCreature(WORLD_TRIGGER, JainaPoint01, nullptr, 10s))
+						trigger->CastSpell(trigger, SPELL_ECHO_OF_ALUNETH_SPAWN, true);
+				}
+				else if (cue == "AlunethFreed")
+				{
+					if (TempSummon* trigger = instance->SummonCreature(WORLD_TRIGGER, JainaPoint01, nullptr, 5s))
+						trigger->CastSpell(trigger, SPELL_ALUNETH_FREED_EXPLOSION, true);
+				}
+			}, [this]() { OnIsleSceneEnd(); }, skip);
 		}
 
-		void HandleIsleAlunethFreed()
+		// Fin de scene : Kalecgos reste ou son acteur a recule, tourne vers les
+		// joueurs ; Jaina, dissoute, attend masquee sur son point d'arrivee dans
+		// les ruines (rendue visible par EVT_ISLE_JAINA_ARRIVES, une fois que la
+		// carte l'y a deplacee).
+		void OnIsleSceneEnd()
 		{
 			if (Creature* kalecgos = GetKalecgos())
+			{
+				StopForScene(kalecgos);
 				kalecgos->SetTarget(ObjectGuid::Empty);
-
+				kalecgos->NearTeleportTo(KalecgosBackOffPoint);
+				ShowAfterTeleport(kalecgos, [this](Creature* shown) { FaceFirstPlayer(shown); });
+			}
 			if (Creature* jaina = GetJaina())
 			{
+				StopForScene(jaina);
 				jaina->SetTarget(ObjectGuid::Empty);
-				jaina->CastSpell(jaina, SPELL_COSMETIC_ARCANE_DISSOLVE, true);
-
-				if (TempSummon* trigger = instance->SummonCreature(WORLD_TRIGGER, jaina->GetPosition(), nullptr, 5s))
-					trigger->CastSpell(trigger, SPELL_ALUNETH_FREED_EXPLOSION, true);
-			}
-			Next(800ms);
-		}
-
-		void HandleIsleJainaHide()
-		{
-			if (Creature* jaina = GetJaina())
-			{
-				jaina->StopMoving();
-				jaina->GetMotionMaster()->Clear();
-				jaina->GetMotionMaster()->MoveIdle();
+				jaina->SetVisible(false);
 				jaina->SetUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
-			}
-			Next(2s);
-		}
-
-		// Kalec : "Je ne peux pas la suivre, mais vous oui." Jaina, dissoute, est
-		// deja deplacee sur son point d'arrivee dans les ruines.
-		void HandleIsleTeleportPrep()
-		{
-			if (Creature* jaina = GetJaina())
-			{
 				jaina->NearTeleportTo(JainaArrivalPoint);
 				jaina->SetHomePosition(TrailStartPoint);
 			}
-			if (Creature* kalecgos = GetKalecgos())
+			events.ScheduleEvent(EVT_ISLE_JAINA_ARRIVES, 1s);
+		}
+
+		// Les acteurs viennent d'apparaitre : le vrai PNJ s'efface a leur place.
+		void HideForScene(Creature* creature, Position const& start)
+		{
+			if (!creature)
+				return;
+
+			StopForScene(creature);
+			creature->NearTeleportTo(start);
+			creature->SetVisible(false);
+		}
+
+		static void StopForScene(Creature* creature)
+		{
+			creature->GetMotionMaster()->Clear();
+			creature->GetMotionMaster()->MoveIdle();
+			creature->StopMoving();
+		}
+
+		// Un PNJ masque ne recoit pas le paquet de teleport, et son changement
+		// de cellule n'est applique qu'a la mise a jour suivante de la carte :
+		// rendu visible tout de suite, il serait cree chez le client a son
+		// ancienne place et y resterait. On attend que la carte l'ait deplace.
+		void ShowAfterTeleport(Creature* creature, std::function<void(Creature*)> then = {})
+		{
+			ObjectGuid const guid = creature->GetGUID();
+			scheduler.Schedule(200ms, [this, guid, then = std::move(then)](TaskContext /*context*/)
 			{
-				Talk(kalecgos, SAY_ISLE_KALECGOS_07);
-				kalecgos->SetUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
-				FaceFirstPlayer(kalecgos);
-			}
-			Next(5s);
+				if (Creature* shown = instance->GetCreature(guid))
+				{
+					shown->SetVisible(true);
+					if (then)
+						then(shown);
+				}
+			});
 		}
 
 		// Jaina reapparait dans les ruines et court vers le debut du parcours.
@@ -825,6 +819,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		{
 			if (Creature* jaina = GetJaina())
 			{
+				jaina->SetVisible(true);                           // Masquee pendant la scene de l'ilot
 				jaina->RemoveAurasDueToSpell(SPELL_COSMETIC_ARCANE_DISSOLVE);
 				jaina->RemoveUnitFlag(UNIT_FLAG_UNINTERACTIBLE);   // Posee a sa disparition sur l'ilot
 				jaina->RemoveUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
@@ -870,7 +865,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				Talk(jaina, SAY_TRAIL_FLOATING_OFFICER_JAINA);
 			}
 			TriggerGameEvent(EVENT_TRAIL_FLOATING_OFFICER);
-			WaitForPlayers(RFTLegs::Rat, 3s);
+			WaitForPlayers(RFTLegs::Rat, 4s);
 		}
 
 		// Jaina marche sur quelque chose de mou : un rat, violet, son fromage en gueule.
@@ -883,13 +878,13 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				Talk(jaina, SAY_TRAIL_RAT_JAINA);
 			}
 			TriggerGameEvent(EVENT_TRAIL_RAT);
-			Next(4500ms);
+			Next(6500ms);
 		}
 
 		void HandleTrailRatSurvivors()
 		{
 			Talk(GetJaina(), SAY_TRAIL_SURVIVORS_JAINA);
-			WaitForPlayers(RFTLegs::Pained, 7s);
+			WaitForPlayers(RFTLegs::Pained, 7500ms);
 		}
 
 		void HandleTrailPainedKneel()
@@ -907,7 +902,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		{
 			Talk(GetJaina(), SAY_TRAIL_PAINED_JAINA);
 			TriggerGameEvent(EVENT_TRAIL_PAINED);
-			Next(6s);
+			Next(8s);
 		}
 
 		void HandleTrailPainedStand()
@@ -926,7 +921,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				Talk(jaina, SAY_TRAIL_GENERALS_JAINA);
 			}
 			TriggerGameEvent(EVENT_TRAIL_GENERALS);
-			WaitForPlayers(RFTLegs::Kinndy, 8s);
+			WaitForPlayers(RFTLegs::Kinndy, 8500ms);
 		}
 
 		// =================================================================
@@ -942,7 +937,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				jaina->SetStandState(UNIT_STAND_STATE_KNEEL);
 				Talk(jaina, SAY_KINNDY_JAINA);
 			}
-			Next(4s);
+			Next(7500ms);
 		}
 
 		// Jaina pose la main sur son epaule : Kinndy tombe en poussiere violette.
@@ -1012,7 +1007,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				if (jaina)
 					looter->SetFacingToObject(jaina);
 			});
-			Next(4s);
+			Next(4500ms);
 		}
 
 		// Jaina frappe : l'onde arcanique laisse les pillards affaiblis, puis la
@@ -1182,6 +1177,11 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				jaina->RemoveAurasDueToSpell(SPELL_ALUNETH_DRINKS);
 			}
 
+			// La bombe est desactivee : l'energie et la fumee s'eteignent, il ne
+			// reste que son corps.
+			instance->SpawnGroupDespawn(SPAWN_GROUP_MANA_BOMB, true);
+			instance->SpawnGroupSpawn(SPAWN_GROUP_MANA_BOMB_DEFUSED, true);
+
 			// Termine l'etape 5017 : la suite part de CRITERIA_TREE_BACK_TO_SENDER.
 			TriggerGameEvent(EVENT_IRIS_SEALED);
 		}
@@ -1197,7 +1197,7 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 				FaceFirstPlayer(jaina);
 				Talk(jaina, SAY_LEAVE_THE_RUINS_JAINA);
 			}
-			Next(8s);
+			Next(9500ms);
 		}
 
 		void HandleLeaveOpenPortal()

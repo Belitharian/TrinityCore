@@ -379,6 +379,12 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
 
         void DoImmediateBoundaryCheck() { m_boundaryCheckTime = 0; }
 
+        // Emerald (port AzerothCore) : repositionnement de melee (move circle / move backwards)
+        bool IsFreeToMove() const;
+        bool IsRepositionDisabledWhenTargetTooClose() const { return _staticFlags.HasFlag(CREATURE_STATIC_FLAG_4_DONT_REPOSITION_BECAUSE_MELEE_TARGET_IS_TOO_CLOSE); }
+        static constexpr uint32 MOVE_CIRCLE_CHECK_INTERVAL = 1000;  // AC : 3000 (trop lent a l'oeil)
+        static constexpr uint32 MOVE_BACKWARDS_CHECK_INTERVAL = 2000;
+
         void SendZoneUnderAttackMessage(Player* attacker);
 
         bool hasQuest(uint32 quest_id) const override;
@@ -442,6 +448,13 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         // creer un second. Active par CustomAI.
         void SetSharesAurasWithCreatures(bool share) { _sharesAurasWithCreatures = share; }
         bool SharesAurasWithCreatures() const { return _sharesAurasWithCreatures; }
+
+        // Emerald : posture de combat (`creature_template_combat_stance`). Active de l'engagement
+        // au desengagement : le rengainage demande par n'importe quelle IA est remplace par celui
+        // de la table, et l'aura de posture est reposee si un script l'a retiree.
+        SheathState AdjustSheathForCombatStance(SheathState sheathed) const;
+        void UpdateCombatStance(uint32 diff);
+        void ClearCombatStance();
 
         static float GetDamageMod(CreatureClassifications classification);
         static float GetRankDamageMod(CreatureClassifications classification);
@@ -556,6 +569,8 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         bool m_ignoreCorpseDecayRatio;
         float m_wanderDistance;
         uint32 m_boundaryCheckTime;                         // (msecs) remaining time for next evade boundary check
+        uint32 m_moveCircleMovementTime = MOVE_CIRCLE_CHECK_INTERVAL;       // Emerald (AC) : prochain test de contournement
+        uint32 m_moveBackwardsMovementTime = MOVE_BACKWARDS_CHECK_INTERVAL; // Emerald (AC) : prochain test de recul
 
         ReactStates m_reactState;                           // for AI, not charmInfo
         void RegenerateHealth();
@@ -635,6 +650,8 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         Optional<uint32> _trainerId;
         float _sparringHealthPct;
         bool _sharesAurasWithCreatures = false;
+        CreatureCombatStance const* _combatStance = nullptr;   // Emerald : posture active (en combat) ou nullptr
+        uint32 _combatStanceCheckTimer = 0;
 };
 
 class TC_GAME_API AssistDelayEvent : public BasicEvent

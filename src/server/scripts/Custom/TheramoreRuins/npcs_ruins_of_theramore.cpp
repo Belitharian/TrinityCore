@@ -22,6 +22,7 @@
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "InstanceScript.h"
+#include "MotionMaster.h"
 #include "Player.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
@@ -133,12 +134,33 @@ struct npc_roknah_warlord : public CustomAI
 	static constexpr uint8 ALMOST_DEAD_HEALTH_PCT = 20;
 	// Chance de placer un Overpower avant le Mortal Strike enchaine.
 	static constexpr uint32 OVERPOWER_CHANCE      = 60;
+	// Point de MovePoint du retour a son camp (hors des IDs de CustomAI).
+	static constexpr uint32 POINT_BACK_TO_CAMP    = 65442;
+	// Assez pres de son camp : il s'agenouille sans bouger.
+	static constexpr float  CAMP_TOLERANCE        = 2.0f;
 
 	InstanceScript* instance;
+	Position camp;                          // Position d'invocation (creature_summon_groups)
 	bool isAlmostDead;                      // Passage en etat "a genoux" : one-shot
+	bool retreating = false;                // Retraite vers le camp lancee : one-shot
+
+	// Le camp est retenu a l'apparition : la home position, elle, peut bouger
+	// en combat (Creature::AtEngage la deplace si le combat le surprend en
+	// plein MovePoint).
+	void JustAppeared() override
+	{
+		CustomAI::JustAppeared();
+		camp = me->GetPosition();
+	}
 
 	// Les degats sont annules sous le seuil et la sequence de finish scriptee
 	// n'est declenchee qu'une seule fois.
+	//
+	// Il bat alors en retraite jusqu'a son camp et s'y agenouille : entraine
+	// loin dans les ruines par le combat, il obligeait Jaina a l'y suivre pour
+	// le finisher. Le retour ne passe pas par l'evade du core : son Reset()
+	// vide le scheduler, et le HomeMovementGenerator abandonne sur place un PNJ
+	// enracine (Nova de givre de Jaina), qui "arrive" alors ou il est.
 	void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* /*spellInfo = nullptr*/) override
 	{
 		if (me->HealthBelowPctDamaged(ALMOST_DEAD_HEALTH_PCT, damage))
@@ -150,24 +172,79 @@ struct npc_roknah_warlord : public CustomAI
 
 			isAlmostDead = true;
 
-			// Fige completement le warlord : plus de combat, plus de regen,
-			// plus d'attaquants, il reste plante la en attendant Jaina.
-			me->SetHomePosition(me->GetPosition());
+			// Fige le warlord : plus de combat, plus de regen, plus d'attaquants.
 			me->SetReactState(REACT_PASSIVE);
 			me->SetRegenerateHealth(false);
 			me->SetImmuneToAll(true);
 			me->RemoveAllAttackers();
+			scheduler.CancelAll();
 
-			// Petit delai avant la genuflexion pour laisser respirer l'animation.
-			scheduler.Schedule(2s, [this](TaskContext /*context*/)
+			// La retraite part a la mise a jour suivante, hors du calcul des
+			// degats en cours.
+			scheduler.Schedule(1ms, [this](TaskContext /*context*/)
 			{
-				me->SetStandState(UNIT_STAND_STATE_KNEEL);
+				RetreatToCamp();
 			});
-
-			// Signale a l'InstanceScript que le chef est a genoux : Jaina viendra
-			// l'achever une fois l'etape des pillards validee.
-			instance->SetData(DATA_WARLORD_KNEELING, 0U);
 		}
+	}
+
+	// Hors combat et passif, UpdateVictim le met en evade a la mise a jour qui
+	// suit les 20 % : a ce stade, l'evade est remplace par la retraite.
+	void EnterEvadeMode(EvadeReason why) override
+	{
+		if (isAlmostDead)
+		{
+			RetreatToCamp();
+			return;
+		}
+
+		CustomAI::EnterEvadeMode(why);
+	}
+
+	void RetreatToCamp()
+	{
+		if (retreating)
+			return;
+		retreating = true;
+
+		// Fin du combat sans Reset (_EnterEvadeMode : combat, tap, auras des
+		// ennemis, engagement), puis plus rien ne doit l'empecher de courir.
+		_EnterEvadeMode(EvadeReason::Other);
+		me->CastStop();
+		me->RemoveMovementImpairingAuras(true);
+
+		if (me->GetExactDist2d(camp) <= CAMP_TOLERANCE)
+		{
+			KneelAtCamp();
+			return;
+		}
+
+		me->SetWalk(false);
+		me->GetMotionMaster()->Clear();
+		me->GetMotionMaster()->MovePoint(POINT_BACK_TO_CAMP, camp, true, camp.GetOrientation());
+	}
+
+	void MovementInform(uint32 type, uint32 id) override
+	{
+		CustomAI::MovementInform(type, id);
+
+		if (type == POINT_MOTION_TYPE && id == POINT_BACK_TO_CAMP)
+			KneelAtCamp();
+	}
+
+	// Arrive a son camp : l'InstanceScript sait que Jaina peut venir l'achever
+	// (une fois l'etape des pillards validee), et il s'agenouille.
+	void KneelAtCamp()
+	{
+		me->SetHomePosition(camp);
+		me->SetFacingTo(camp.GetOrientation());
+		instance->SetData(DATA_WARLORD_KNEELING, 0U);
+
+		// Petit delai avant la genuflexion pour laisser respirer l'animation.
+		scheduler.Schedule(1s, [this](TaskContext /*context*/)
+		{
+			me->SetStandState(UNIT_STAND_STATE_KNEEL);
+		});
 	}
 
 	void JustEngagedWith(Unit* /*who*/) override

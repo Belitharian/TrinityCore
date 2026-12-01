@@ -634,6 +634,14 @@ struct CreatureSummonedData
 };
 
 // `creature_addon` table
+// Emerald : posture de combat (rengainage + aura de remplacement d'animations) appliquee
+// a l'engagement et retiree au desengagement, table `creature_template_combat_stance`
+struct CreatureCombatStance
+{
+    Optional<SheathState> CombatSheathState;            // vide = inchange
+    uint32 CombatAura = 0;
+};
+
 struct CreatureAddon
 {
     uint32 PathId;

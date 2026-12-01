@@ -34,6 +34,7 @@
 #include "SpellHistory.h"
 #include "TemporarySummon.h"
 #include "Vehicle.h"
+#include "World.h"
 #include <queue>
 
 std::unordered_map<std::pair<uint32, Difficulty>, AISpellInfoType> UnitAI::AISpellInfo;
@@ -458,6 +459,38 @@ bool CreatureAI::CheckInRoom()
         EnterEvadeMode(EvadeReason::Boundary);
         return false;
     }
+}
+
+// Emerald - port de CreatureAI::MoveCircleChecks (AzerothCore)
+void CreatureAI::MoveCircleChecks()
+{
+    Unit* victim = me->GetVictim();
+
+    // Seulement les attaquants au contact qui ne tankent pas : celui que la
+    // cible frappe reste en face d'elle.
+    if (!victim || !me->IsFreeToMove() || !me->IsWithinMeleeRange(victim) || me == victim->GetVictim())
+        return;
+
+    // Optimisation : pas de contournement en combat PNJ contre PNJ
+    if (!sWorld->getBoolConfig(CONFIG_CREATURE_REPOSITION_AGAINST_NPCS) && !victim->IsPlayer() && !victim->IsPet())
+        return;
+
+    me->GetMotionMaster()->MoveCircleTarget(victim);
+}
+
+// Emerald - port de CreatureAI::MoveBackwardsChecks (AzerothCore)
+void CreatureAI::MoveBackwardsChecks()
+{
+    Unit* victim = me->GetVictim();
+
+    if (!victim || !me->IsFreeToMove() || me->IsRepositionDisabledWhenTargetTooClose())
+        return;
+
+    // Optimisation : pas de recul en combat PNJ contre PNJ
+    if (!sWorld->getBoolConfig(CONFIG_CREATURE_REPOSITION_AGAINST_NPCS) && !victim->IsPlayer() && !victim->IsPet())
+        return;
+
+    me->GetMotionMaster()->MoveBackwards(victim, me->GetMeleeRange(victim) / 2.0f);
 }
 
 Creature* CreatureAI::DoSummon(uint32 entry, Position const& pos, Milliseconds despawnTime, TempSummonType summonType)

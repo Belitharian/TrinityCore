@@ -487,9 +487,7 @@ struct npc_jaina_dalaran_patrol : public CustomAI
 
 	bool CanAIAttack(Unit const* who) const override
 	{
-		return who->IsAlive() && me->IsValidAttackTarget(who)
-			&& ScriptedAI::CanAIAttack(who)
-			&& who->GetEntry() != NPC_GRAND_MAGISTER_ROMMATH;
+		return ScriptedAI::CanAIAttack(who) && who->GetEntry() != NPC_GRAND_MAGISTER_ROMMATH;
 	}
 };
 
@@ -514,7 +512,7 @@ struct npc_vereesa_windrunner_dalaran : public CustomAI
 			.Schedule(2s, [this](TaskContext shoot)
 			{
 				DoCastVictim(SPELL_SHOOT);
-				shoot.Repeat(2s);
+				shoot.Repeat(3s, 5s);
 			})
 			.Schedule(8s, [this](TaskContext arcane_shoot)
 			{
@@ -523,7 +521,7 @@ struct npc_vereesa_windrunner_dalaran : public CustomAI
 					CastStop({ SPELL_ARCANE_SHOOT, SPELL_MULTI_SHOOT });
 					DoCast(target, SPELL_ARCANE_SHOOT);
 				}
-				arcane_shoot.Repeat(1s, 2s);
+				arcane_shoot.Repeat(3s, 8s);
 			})
 			.Schedule(15s, [this](TaskContext multi_shoot)
 			{
@@ -535,9 +533,7 @@ struct npc_vereesa_windrunner_dalaran : public CustomAI
 
 	bool CanAIAttack(Unit const* who) const override
 	{
-		return who->IsAlive() && me->IsValidAttackTarget(who)
-			&& ScriptedAI::CanAIAttack(who)
-			&& who->GetEntry() != NPC_GRAND_MAGISTER_ROMMATH;
+		return ScriptedAI::CanAIAttack(who) && who->GetEntry() != NPC_GRAND_MAGISTER_ROMMATH;
 	}
 };
 
@@ -821,7 +817,7 @@ struct npc_mage_commander_zuros : public CustomAI
 			{
 				case 1:
 					me->AI()->Talk(SAY_INTRO_ZUROS_01);
-					events.ScheduleEvent(2, 2s);
+					events.ScheduleEvent(2, 4s);
 					break;
 				case 2:
 					if (surdiel)
@@ -1146,11 +1142,11 @@ public:
 						me->SetFacingToObject(player);
 						KillRewarder::Reward(player, me);
 					}
-					m_events.ScheduleEvent(EVENT_WALL_TALK_02, 3s);
+					m_events.ScheduleEvent(EVENT_WALL_TALK_02, 4s);
 					break;
 				case EVENT_WALL_TALK_02:
 					Talk(SAY_LANDALOCK_02);
-					m_events.ScheduleEvent(EVENT_WALL_FACE, 4s);
+					m_events.ScheduleEvent(EVENT_WALL_FACE, 4500ms);
 					break;
 				case EVENT_WALL_FACE:
 					// Landalock se tourne vers le mur avant de lancer le sort.
@@ -1186,7 +1182,7 @@ public:
 						me->SetFacingToObject(player);
 					Talk(SAY_LANDALOCK_03);
 					me->SetWalk(true);
-					m_events.ScheduleEvent(EVENT_WALL_MOVE, 4s);
+					m_events.ScheduleEvent(EVENT_WALL_MOVE, 5500ms);
 					break;
 				case EVENT_WALL_MOVE:
 					// Déplacement vers Sorin Magehand ? la suite est gérée dans MovementInform.
@@ -1972,14 +1968,14 @@ struct npc_arcane_elemental : public CustomAI
 
 	void JustEngagedWith(Unit* /*who*/) override
 	{
-		DoCastVictim(SPELL_ARCANE_SALVO);
-
-		scheduler
-			.Schedule(3200ms, [this](TaskContext mortal_cleave)
-			{
-				DoCastVictim(SPELL_ARCANE_SALVO);
-				mortal_cleave.Repeat(3200ms);
-			});
+		scheduler.Schedule(1s, [this](TaskContext mortal_cleave)
+		{
+            if (Unit* target = SelectTarget(SelectTargetMethod::MinDistance))
+            {
+                DoCast(target, SPELL_ARCANE_SALVO);
+                mortal_cleave.Repeat(3200ms);
+            }
+		});
 	}
 };
 

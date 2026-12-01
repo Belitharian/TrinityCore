@@ -56,7 +56,7 @@ Say("Kalec", T(NPC_KALECGOS, SAY_REUNION_8))
 Next(8)
 
 Say("Tervosh", T(NPC_ARCHMAGE_TERVOSH, SAY_REUNION_9))
-Next(2)
+Next(2.5)
 
 Say("Kinndy", T(NPC_KINNDY_SPARKSHINE, SAY_REUNION_9_BIS))
 Next(4)

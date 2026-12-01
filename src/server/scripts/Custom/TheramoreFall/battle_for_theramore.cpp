@@ -407,48 +407,192 @@ struct npc_amara_leeson : public CustomAI
 		instance = me->GetInstanceScript();
 
         SetCanRandomMovement(false);
+        SetSpellCritChance(BASE_SPELL_CRIT);
     }
 
 	enum Spells
 	{
-		SPELL_FIREBALL              = 20678,
-		SPELL_BLAZING_BARRIER       = 295238,
+		SPELL_FIREBALL              = 133,
+		SPELL_BLAZING_BARRIER       = 235313,
 		SPELL_PRISMATIC_BARRIER     = 235450,
-		SPELL_ICE_BARRIER           = 198094,
-		SPELL_GREATER_PYROBLAST     = 255998,
-		SPELL_SCORCH                = 301075
+		SPELL_ICE_BARRIER           = 11426,
+		SPELL_GREATER_PYROBLAST     = 203286,
+		SPELL_SCORCH                = 2948,
+		SPELL_HOT_STREAK            = 48108,    // Bonne serie ! (retire par spell_mage_hot_streak_ignite_marker)
+		SPELL_PYROBLAST             = 11366,
+		SPELL_FLAMESTRIKE           = 1254851,
+		SPELL_COMBUSTION            = 190319
 	};
 
+	// Sous Bonne serie : Choc de flammes s'il y a plus de 4 ennemis autour
+	// de la cible, Explosion pyrotechnique sinon.
+	static constexpr float  FLAMESTRIKE_RADIUS      = 8.0f;
+	static constexpr uint32 FLAMESTRIKE_MIN_ENEMIES = 5;
+
+	// Sous Bonne serie, elle sautille sur place comme un joueur et ne lache
+	// son sort instantane qu'apres ce delai (2 a 4 sauts environ).
+	static constexpr Milliseconds HOT_STREAK_FIRE_MIN = 1500ms;
+	static constexpr Milliseconds HOT_STREAK_FIRE_MAX = 3000ms;
+
+	// Sous Combustion, elle saute sans arret et tire une Pyro instantanee au
+	// sommet de chaque saut (~0,41 s sur les ~0,82 s du saut joueur).
+	static constexpr Milliseconds COMBUSTION_FIRE_APEX = 400ms;
+
+	// Combustion donne +100 % de crit par SpellMod, que le core n'applique
+	// qu'aux joueurs : pour une creature, le crit des sorts est la seule
+	// chance de base. On la bascule donc a la main tant que le buff est la.
+	static constexpr float BASE_SPELL_CRIT       = 60.0f;
+	static constexpr float COMBUSTION_SPELL_CRIT = 100.0f;
+
 	InstanceScript* instance;
+	bool hotStreakHopping = false;      // Sautille en attendant de tirer le sort de Bonne serie
+	bool combustionShotQueued = false;  // Pyro du saut de Combustion en cours deja programmee
+
+	bool HasCombustion() const { return me->HasAura(SPELL_COMBUSTION); }
+
+	void UpdateCombustionCrit()
+	{
+		SetSpellCritChance(HasCombustion() ? COMBUSTION_SPELL_CRIT : BASE_SPELL_CRIT);
+	}
 
 	void JustEngagedWith(Unit* /*who*/) override
 	{
+		hotStreakHopping = false;
+		combustionShotQueued = false;
+
 		// Les trois barrieres sont cumulables : Amara est concue pour tenir
 		// la ligne de front sans soutien.
 		DoCastSelf(SPELL_BLAZING_BARRIER, true);
 		DoCastSelf(SPELL_PRISMATIC_BARRIER, true);
 		DoCastSelf(SPELL_ICE_BARRIER, true);
 
+		// Combustion d'entree : pendant toute sa duree, elle saute en continu
+		// et tire une Pyro instantanee (forcee) a chaque saut, a 100 % de crit.
+		DoCastSelf(SPELL_COMBUSTION, true);
+		UpdateCombustionCrit();
+
+		// Pendant les sauts (Bonne serie ou Combustion), les sorts a
+		// incantation sont mis en pause : ils echoueraient en mouvement et
+		// couperaient la boucle.
 		scheduler
 			.Schedule(1ms, [this](TaskContext fireball)
 			{
+				// En l'air, la Boule de feu echouerait : on la relance des
+				// l'atterrissage.
+				if (hotStreakHopping || HasCombustion() || me->HasUnitState(UNIT_STATE_JUMPING))
+				{
+					fireball.Repeat(100ms);
+					return;
+				}
 				DoCastVictim(SPELL_FIREBALL);
 				fireball.Repeat(1600ms);
 			})
 			.Schedule(2s, [this](TaskContext scorch)
 			{
+				if (hotStreakHopping || HasCombustion())
+				{
+					scorch.Repeat(500ms);
+					return;
+				}
 				DoCastVictim(SPELL_SCORCH);
 				scorch.Repeat(6s, 8s);
 			})
 			.Schedule(3s, [this](TaskContext greater_pyroblast)
 			{
+				if (hotStreakHopping || HasCombustion())
+				{
+					greater_pyroblast.Repeat(500ms);
+					return;
+				}
 				if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0))
 				{
 					CastStop();
 					DoCast(target, SPELL_GREATER_PYROBLAST);
 				}
 				greater_pyroblast.Repeat(8s, 10s);
+			})
+			.Schedule(1ms, [this](TaskContext hot_streak)
+			{
+				UpdateCombustionCrit();
+
+				// Combustion : saut sur place en continu, Pyro (ou Choc de
+				// flammes) forcee instantanee au sommet de chaque saut, Bonne
+				// serie ou pas.
+				if (HasCombustion())
+				{
+					Unit* victim = me->GetVictim();
+					if (victim && !combustionShotQueued && !me->HasUnitState(UNIT_STATE_JUMPING))
+					{
+						CastStop();
+						me->GetMotionMaster()->MoveJumpInPlace(JumpInPlace, victim);
+						combustionShotQueued = true;
+						hot_streak.Schedule(COMBUSTION_FIRE_APEX, [this](TaskContext fire)
+						{
+							FireHotStreak(true);
+							// Une Pyro par saut au plus, meme si le saut n'a pas pu
+							// partir (enracinee) : on attend la fin d'un saut complet.
+							fire.Schedule(COMBUSTION_FIRE_APEX, [this](TaskContext /*next*/)
+							{
+								combustionShotQueued = false;
+							});
+						});
+					}
+					hot_streak.Repeat(100ms);
+					return;
+				}
+
+				// Bonne serie : elle enchaine les sauts sur place tant que le
+				// sort n'est pas parti, puis tire en l'air. Le buff est retire
+				// apres le cast par spell_mage_hot_streak_ignite_marker.
+				if (!me->HasAura(SPELL_HOT_STREAK))
+				{
+					hotStreakHopping = false;
+					hot_streak.Repeat(250ms);
+					return;
+				}
+
+				if (!hotStreakHopping)
+				{
+					hotStreakHopping = true;
+					CastStop();
+					hot_streak.Schedule(HOT_STREAK_FIRE_MIN, HOT_STREAK_FIRE_MAX, [this](TaskContext /*fire*/)
+					{
+						FireHotStreak();
+					});
+				}
+
+				// Relance un saut des l'atterrissage (MoveJumpInPlace ne fait
+				// rien tant que le precedent n'est pas fini).
+				if (Unit* victim = me->GetVictim())
+					me->GetMotionMaster()->MoveJumpInPlace(JumpInPlace, victim);
+
+				hot_streak.Repeat(100ms);
 			});
+	}
+
+	// Sort instantane de Bonne serie : Choc de flammes sur un groupe, Explosion
+	// pyrotechnique sinon. Termine la boucle de sauts de Bonne serie.
+	// `force` (Combustion) : tire meme sans Bonne serie ; si elle est la, le
+	// buff est consomme normalement.
+	void FireHotStreak(bool force = false)
+	{
+		if (!force)
+		{
+			hotStreakHopping = false;
+			if (!me->HasAura(SPELL_HOT_STREAK))
+				return;
+		}
+
+		Unit* victim = me->GetVictim();
+		if (!victim)
+			return;
+
+		uint32 const spell = EnemiesInRange(FLAMESTRIKE_RADIUS, victim) >= FLAMESTRIKE_MIN_ENEMIES
+			? SPELL_FLAMESTRIKE
+			: SPELL_PYROBLAST;
+
+		CastStop();
+		DoCast(victim, spell, CastSpellExtraArgs(TriggerCastFlags(TRIGGERED_IGNORE_CAST_TIME | TRIGGERED_IGNORE_GCD)));
 	}
 
 	void WaypointPathEnded(uint32 /*pointId*/, uint32 pathId) override

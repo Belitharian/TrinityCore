@@ -1257,12 +1257,14 @@ class spell_mage_hot_streak : public AuraScript
 			return false;
 
 		// spell_proc ne filtre plus la famille : les sorts de feu des PNJ (famille 0) doivent passer.
+		// Une creature peut aussi utiliser les sorts joueurs (ex. Amara : Fireball 133, Scorch 2948).
+		bool const isMageFireSpell = spellInfo->IsAffected(SPELLFAMILY_MAGE, flag128(0x00C00013, 0x00100000, 0x0, 0x0));
 		if (caster->IsCreature())
 		{
-			if (!advstd::ranges::contains(NpcFireSpells, spellInfo->Id))
+			if (!isMageFireSpell && !advstd::ranges::contains(NpcFireSpells, spellInfo->Id))
 				return false;
 		}
-		else if (!spellInfo->IsAffected(SPELLFAMILY_MAGE, flag128(0x00C00013, 0x00100000, 0x0, 0x0)))
+		else if (!isMageFireSpell)
 			return false;
 
 		switch (spellInfo->Id)
@@ -1534,9 +1536,10 @@ class spell_mage_shatter : public AuraScript
 
 		switch (spellInfo->Id)
 		{
-			// Apply
+			// Apply ("Damage from Frostbolt and Flurry") : pour les joueurs, Flurry
+			// (44614) n'inflige pas de degats lui-meme, ce sont ses traits (228354).
 			case SPELL_MAGE_FROSTBOLT:
-			case SPELL_MAGE_FLURRY:
+			case SPELL_MAGE_FLURRY_DAMAGE:
 			case SPELL_MAGE_FLURRY_NPC:
 				return true;
 			// Consume
@@ -1558,7 +1561,7 @@ class spell_mage_shatter : public AuraScript
 		switch (eventInfo.GetSpellInfo()->Id)
 		{
 			case SPELL_MAGE_FROSTBOLT:
-			case SPELL_MAGE_FLURRY:
+			case SPELL_MAGE_FLURRY_DAMAGE:
 			case SPELL_MAGE_FLURRY_NPC:
 				caster->CastSpell(target, SPELL_MAGE_FREEZING, aurEff);
 				break;
@@ -1584,8 +1587,12 @@ class spell_mage_shatter : public AuraScript
 		if (!freezing)
 			return;
 
+		// EFFECT_3 : stacks consommes par Ice Lance (4)
+		AuraEffect const* consumeEff = aurEff->GetBase()->GetEffect(EFFECT_3);
+		uint8 const maxConsume = consumeEff ? uint8(std::max<SpellEffectValue>(consumeEff->GetAmount(), 0)) : 4;
+
 		uint8 const stacks = freezing->GetStackAmount();
-		uint8 const toConsume = std::min<uint8>(4, stacks);
+		uint8 const toConsume = std::min<uint8>(maxConsume, stacks);
 		if (!toConsume)
 			return;
 
@@ -1607,10 +1614,24 @@ class spell_mage_shatter : public AuraScript
 
 // Etalonne `count` Frost Splinters dans une fenetre adaptee au nombre de tirs :
 // intervalle de base ~380-560ms par splinter, resserre quand le count est eleve
-// pour eviter une salve qui s'eternise. Les flags omettent DISALLOW_PROC_EVENTS
-// pour que Augury Abounds et Controlled Instincts puissent procer dessus.
+// pour eviter une salve qui s'eternise. Augury Abounds peut remplacer `count`
+// par une salve de 8. Les flags omettent DISALLOW_PROC_EVENTS pour que
+// Controlled Instincts puisse procer dessus.
 inline void ScheduleSplinterSalvo(Unit* caster, Unit* target, uint32 splinter, uint32 count)
 {
+	if (!caster->IsAlive())
+		return;
+
+	// 1280165 - Augury Abounds : chaque conjuration a EFFECT_0 % (10) de chances
+	// de devenir a la place une salve de EFFECT_1 (8) splinters.
+	if (Aura const* augury = caster->GetAura(SPELL_MAGE_AUGURY_ABOUNDS))
+	{
+		AuraEffect const* chanceEff = augury->GetEffect(EFFECT_0);
+		AuraEffect const* burstEff = augury->GetEffect(EFFECT_1);
+		if (chanceEff && burstEff && roll_chance(chanceEff->GetAmount()))
+			count = uint32(burstEff->GetAmount());
+	}
+
 	constexpr Milliseconds BASE_MIN = 380ms;
 	constexpr Milliseconds BASE_MAX = 560ms;
 	constexpr TriggerCastFlags SPLINTER_FLAGS = TriggerCastFlags(
@@ -1626,6 +1647,10 @@ inline void ScheduleSplinterSalvo(Unit* caster, Unit* target, uint32 splinter, u
 	{
 		caster->m_Events.AddEventAtOffset([caster, splinter, targetGuid]
 		{
+			// Le lanceur est mort entre-temps : le reste de la salve est annule.
+			if (!caster->IsAlive())
+				return;
+
 			Unit* victim = ObjectAccessor::GetUnit(*caster, targetGuid);
 			if (victim && victim->IsAlive())
 				caster->CastSpell(victim, splinter, SPLINTER_FLAGS);
@@ -1721,6 +1746,13 @@ class spell_mage_splintering_sorcery : public AuraScript
 		if (!spellInfo)
 			return false;
 
+		// Cible principale uniquement : un sort multi-cible (Arcane Barrage)
+		// lancerait sinon une salve complete par cible touchee.
+		if (Spell const* procSpell = eventInfo.GetProcSpell())
+			if (Unit const* actionTarget = eventInfo.GetActionTarget())
+				if (ObjectGuid const mainTarget = procSpell->m_targets.GetObjectTargetGUID(); !mainTarget.IsEmpty() && actionTarget->GetGUID() != mainTarget)
+					return false;
+
 		switch (spellInfo->Id)
 		{
 			// Frost
@@ -1769,51 +1801,20 @@ class spell_mage_splintering_sorcery : public AuraScript
 };
 
 // 1280165 - Augury Abounds
+// "Conjurer un ou plusieurs splinters a 10 % de chances de conjurer a la place
+// une salve de 8 splinters." Le tirage se fait une fois par conjuration dans
+// ScheduleSplinterSalvo : l'aura ne doit plus proc sur chaque splinter (sinon
+// 8 splinters ajoutes en plus, et des salves qui s'enchainent toutes seules).
 class spell_mage_augury_abounds : public AuraScript
 {
-	bool Validate(SpellInfo const* /*spellInfo*/) override
+	static bool CheckProc(AuraScript const&, ProcEventInfo const& /*eventInfo*/)
 	{
-		return ValidateSpellInfo({ SPELL_MAGE_FROST_SPLINTER, SPELL_MAGE_ARCANE_SPLINTER });
-	}
-
-	static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
-	{
-		SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
-
-        uint32 splinter = eventInfo.GetSchoolMask() & SPELL_SCHOOL_MASK_FROST
-            ? SPELL_MAGE_FROST_SPLINTER
-            : SPELL_MAGE_ARCANE_SPLINTER;
-
-		return spellInfo && spellInfo->Id == splinter;
-	}
-
-	static void HandleProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
-	{
-		Aura const* aura = aurEff->GetBase();
-		AuraEffect const* chanceEff = aura->GetEffect(EFFECT_0);
-		AuraEffect const* countEff = aura->GetEffect(EFFECT_1);
-		if (!chanceEff || !countEff)
-			return;
-
-		if (!roll_chance(chanceEff->GetAmount()))
-			return;
-
-		Unit* caster = eventInfo.GetActor();
-		Unit* target = eventInfo.GetActionTarget();
-		if (!caster || !target)
-			return;
-
-		uint32 splinter = eventInfo.GetSchoolMask() & SPELL_SCHOOL_MASK_FROST
-			? SPELL_MAGE_FROST_SPLINTER
-			: SPELL_MAGE_ARCANE_SPLINTER;
-
-		ScheduleSplinterSalvo(caster, target, splinter, uint32(countEff->GetAmount()));
+		return false;
 	}
 
 	void Register() override
 	{
 		DoCheckProc += AuraCheckProcFn(spell_mage_augury_abounds::CheckProc);
-		OnEffectProc += AuraEffectProcFn(spell_mage_augury_abounds::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
 	}
 };
 
@@ -1849,15 +1850,16 @@ class spell_mage_controlled_instincts : public AuraScript
 		if (!caster || !target)
 			return;
 
-        SpellEffIndex effIndex = eventInfo.GetSchoolMask() & SPELL_SCHOOL_MASK_FROST
-            ? EFFECT_3
-            : EFFECT_0;
+		bool const isFrost = (eventInfo.GetSchoolMask() & SPELL_SCHOOL_MASK_FROST) != 0;
 
-		AuraEffect const* pctEff = aurEff->GetBase()->GetEffect(effIndex);
-		if (!pctEff)
-			return;
+		// Arcane : EFFECT_0 (Apply Aura Dummy, 40). Frost : EFFECT_3 est un
+		// SPELL_EFFECT_DUMMY (pas une aura) : il n'a pas d'AuraEffect, la valeur
+		// (60) se lit dans le SpellInfo.
+		SpellEffectValue const pct = isFrost
+			? aurEff->GetSpellInfo()->GetEffect(EFFECT_3).CalcValue(caster)
+			: aurEff->GetAmount();
 
-		int32 const cleaveDamage = CalculatePct(eventInfo.GetDamageInfo()->GetDamage(), pctEff->GetAmount());
+		int32 const cleaveDamage = CalculatePct(eventInfo.GetDamageInfo()->GetDamage(), pct);
 		if (cleaveDamage <= 0)
 			return;
 
@@ -1869,7 +1871,9 @@ class spell_mage_controlled_instincts : public AuraScript
 
 		CastSpellExtraArgs args(aurEff);
 		args.AddSpellMod(SPELLVALUE_BASE_POINT0, cleaveDamage);
-		args.SetTriggerFlags(TRIGGERED_DONT_REPORT_CAST_ERROR | TRIGGERED_IGNORE_CAST_IN_PROGRESS);
+		// Declenche complet (comme les splinters) pour ne pas echouer sur GCD,
+		// silence ou cast en cours ; les procs restent autorises.
+		args.SetTriggerFlags(TriggerCastFlags(TRIGGERED_FULL_MASK & ~TRIGGERED_DISALLOW_PROC_EVENTS));
 
         uint32 damage = eventInfo.GetSchoolMask() & SPELL_SCHOOL_MASK_FROST
             ? SPELL_MAGE_CONTROLLED_INSTINCTS_FROST
@@ -1967,6 +1971,10 @@ class spell_mage_icicle : public AuraScript
 // 12846 - Ignite
 class spell_mage_ignite : public AuraScript
 {
+	// Les PNJ n'ont pas de maitrise : le montant de l'aura (BasePoints seuls)
+	// ne veut rien dire pour eux, on applique un pourcentage fixe.
+	static constexpr SpellEffectValue NPC_IGNITE_PCT = 40;
+
 	bool Validate(SpellInfo const* /*spellInfo*/) override
 	{
 		return ValidateSpellInfo({ SPELL_MAGE_HOT_STREAK, SPELL_MAGE_PYROBLAST, SPELL_MAGE_FLAMESTRIKE })
@@ -1977,7 +1985,21 @@ class spell_mage_ignite : public AuraScript
 	bool CheckProc(ProcEventInfo& eventInfo)
 	{
 		DamageInfo* damageInfo = eventInfo.GetDamageInfo();
-		return damageInfo && damageInfo->GetDamage();
+		if (!damageInfo || !damageInfo->GetDamage())
+			return false;
+
+		SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+		if (!spellInfo || spellInfo->Id == SPELL_MAGE_IGNITE)
+			return false;
+
+		// spell_proc ne filtre plus la famille (2026_11_10_01_world_mage_ignite_npc) :
+		// les sorts de feu des PNJ (famille 0) doivent passer.
+		if (GetTarget()->IsCreature())
+			return (damageInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_FIRE) != 0;
+
+		// Joueurs : filtre d'origine, celui du SpellClassMask de l'effet.
+		flag128 const& classMask = GetSpellInfo()->GetEffect(EFFECT_0).SpellClassMask;
+		return !classMask || spellInfo->IsAffected(SPELLFAMILY_MAGE, classMask);
 	}
 
 	void HandleProc(AuraEffect* aurEff, ProcEventInfo& eventInfo)
@@ -1985,7 +2007,7 @@ class spell_mage_ignite : public AuraScript
 		PreventDefaultAction();
 
 		SpellEffectInfo const& igniteDot = sSpellMgr->AssertSpellInfo(SPELL_MAGE_IGNITE, GetCastDifficulty())->GetEffect(EFFECT_0);
-		SpellEffectValue pct = aurEff->GetAmount();
+		SpellEffectValue pct = GetTarget()->IsCreature() ? NPC_IGNITE_PCT : aurEff->GetAmount();
 
 		if (spell_mage_hot_streak_ignite_marker::IsActive(eventInfo.GetProcSpell()))
 			pct *= 2;
@@ -2001,6 +2023,29 @@ class spell_mage_ignite : public AuraScript
 	{
 		DoCheckProc += AuraCheckProcFn(spell_mage_ignite::CheckProc);
 		OnEffectProc += AuraEffectProcFn(spell_mage_ignite::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+	}
+};
+
+// 203286 - Greater Pyroblast
+// L'effet 0 (DAMAGE_FROM_MAX_HEALTH_PCT) a une valeur nulle dans les DB2 : le
+// pourcentage (30) est porte par l'effet 1 (Dummy, script serveur Blizzard).
+class spell_mage_greater_pyroblast : public SpellScript
+{
+	bool Validate(SpellInfo const* spellInfo) override
+	{
+		return ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+	}
+
+	void HandleDamage(SpellEffIndex /*effIndex*/)
+	{
+		float const pct = float(GetEffectInfo(EFFECT_1).CalcValue(GetCaster()));
+		uint64 const damage = GetHitUnit()->CountPctFromMaxHealth(pct);
+		SetHitDamage(int32(std::min<uint64>(damage, std::numeric_limits<int32>::max())));
+	}
+
+	void Register() override
+	{
+		OnEffectHitTarget += SpellEffectFn(spell_mage_greater_pyroblast::HandleDamage, EFFECT_0, SPELL_EFFECT_DAMAGE_FROM_MAX_HEALTH_PCT);
 	}
 };
 
@@ -3187,6 +3232,7 @@ void AddSC_mage_spell_scripts()
 	RegisterSpellScript(spell_mage_ice_lance_damage);
 	RegisterSpellScript(spell_mage_icicle);
 	RegisterSpellScript(spell_mage_ignite);
+	RegisterSpellScript(spell_mage_greater_pyroblast);
 	RegisterSpellScript(spell_mage_ignition_burst);
 	RegisterSpellScript(spell_mage_imp_mana_gems);
 	RegisterSpellScript(spell_mage_improved_combustion);

@@ -212,6 +212,7 @@ class TC_API_EXPORT CustomAI : public ScriptedAI
             Jump        = 2500000,
             Move        = 2500001,
             Backped     = 2500002,
+            JumpInPlace = 2500003,  // MotionMaster::MoveJumpInPlace (pas de reprise du chase : il reprend seul)
         };
 
         enum SchedulerGroup : uint32
@@ -219,14 +220,7 @@ class TC_API_EXPORT CustomAI : public ScriptedAI
             RandomMovement  = 9001,
             TeleportSettle  = 9002,
             Encircle        = 9003,
-            MeleePositioning = 9004,    // Boucle de placement en arc des melee (une seule a la fois)
         };
-
-        // Derniere poursuite emise par la boucle MeleePositioning : MoveChase
-        // n'est relance que si la cible ou l'angle change, sinon chaque
-        // re-emission remplace le generateur et hache le deplacement.
-        ObjectGuid meleeChaseTarget;
-        float meleeChaseAngle = 0.f;
 
         static constexpr float JUMP_SPEED = 6.f;
         static constexpr float JUMP_HEIGHT = 1.5f;

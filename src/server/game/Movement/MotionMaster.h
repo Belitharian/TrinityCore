@@ -196,11 +196,21 @@ class TC_GAME_API MotionMaster
         void MoveBackward(uint32 id, Position const& pos,
             Unit const* faceTarget = nullptr, Optional<float> speed = {},
             MovementWalkRunSpeedSelectionMode speedSelectionMode = MovementWalkRunSpeedSelectionMode::ForceWalk);
+        // Emerald (port AzerothCore) : repositionnement de melee, lance un simple
+        // spline sans generateur : la poursuite en cours reste active dessous.
+        void MoveCircleTarget(Unit* target);             // contourne la cible pour ne pas chevaucher un autre attaquant
+        void MoveBackwards(Unit* target, float dist);    // recule (de dos a la marche) a `dist` de la cible
         void MoveJump(uint32 id, Position const& pos, std::variant<std::monostate, float, Milliseconds> speedOrTime = {},
             Optional<float> minHeight = {}, Optional<float> maxHeight = {},
             MovementFacingTarget const& facing = {}, bool orientationFixed = false, bool unlimitedSpeed = false, Optional<float> speedMultiplier = {},
             JumpArrivalCastArgs const* arrivalCast = nullptr, Movement::SpellEffectExtraData const* spellEffectExtraData = nullptr,
             Scripting::v2::ActionResultSetter<MovementStopReason>&& scriptResult = {});
+        // Emerald : saut sur place, meme trajectoire que le saut du joueur (barre
+        // espace). Sans effet si l'unite est enracinee ou deja en plein saut.
+        // Regarde `faceTarget` pendant le saut, a defaut la cible actuelle
+        // (GetVictim), a defaut garde son orientation.
+        // MovementInform(EFFECT_MOTION_TYPE, id) a l'atterrissage.
+        void MoveJumpInPlace(uint32 id, Unit const* faceTarget = nullptr, float speedZ = SPEED_PLAYER_JUMP);
         void MoveCirclePath(float x, float y, float z, float radius, bool clockwise, uint8 stepCount,
             Optional<Milliseconds> duration = {}, Optional<float> speed = {},
             MovementWalkRunSpeedSelectionMode speedSelectionMode = MovementWalkRunSpeedSelectionMode::Default,

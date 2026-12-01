@@ -107,6 +107,7 @@ enum DLPEvents : uint32
 	EVT_ESCAPE_HATHOREL_TALK_06,            // Jaina arrive (trop tard)
 	EVT_ESCAPE_JAINA_TALK_01,
 	EVT_ESCAPE_ROMMATH_SHATTER,             // Rommath brise la prison de glace d'Aethas
+	EVT_ESCAPE_ROMMATH_MOVE,                // puis va se placer derriere lui
 	EVT_ESCAPE_AETHAS_TALK_02,
 	EVT_ESCAPE_ROMMATH_PORTAL,              // Portail vers Lune-d'argent
 
@@ -203,7 +204,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 				// le dialogue du scenario pour que la suite attende la fin de la ligne.
 				case EVENT_PRISON_NARASI_REACHED:
 					Talk(GetRommath(), SAY_INFILTRATE_ROMMATH_06);
-					events.ScheduleEvent(EVT_PRISON_NARASI_TALK_01, dialogue.Consume(3s));
+					events.ScheduleEvent(EVT_PRISON_NARASI_TALK_01, dialogue.Consume(2s));
 					break;
 				default:
 					break;
@@ -841,7 +842,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 					break;
 				case EVT_FIRST_STEP_JAINA_TALK_02:
 					Talk(GetJaina(), SAY_FIRST_STEP_JAINA_02);
-					Next(6s);
+					Next(5s);
 					break;
 				case EVT_FIRST_STEP_JAINA_TALK_03:
 					if (Creature* jaina = GetJaina())
@@ -859,7 +860,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 						if (Player* player = GetNearestPlayer(vereesa))
 							vereesa->SetFacingToObject(player);
 					}
-					Next(2s);
+					Next(2500ms);
 					break;
 				case EVT_FIRST_STEP_TRIGGER_NEXT:
 					TriggerGameEvent(EVENT_FIND_JAINA_02);
@@ -941,7 +942,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 
 				case EVT_ESCORT_ROMMATH_TALK_01:
 					Talk(GetRommath(), SAY_INFILTRATE_ROMMATH_01);
-					Next(12s);
+					Next(9s);
 					break;
 				case EVT_ESCORT_ROMMATH_TALK_02:
 					Talk(GetRommath(), SAY_INFILTRATE_ROMMATH_02);
@@ -1003,7 +1004,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 						aethas->AddAura(SPELL_CHILLING_BLAST, aethas);
 					}
 					Talk(GetRommath(), SAY_INFILTRATE_ROMMATH_05);
-					Next(8s);
+					Next(7500ms);
 					break;
 				case EVT_PRISON_ROMMATH_TELEPORT:
 					if (Creature* rommath = GetRommath())
@@ -1091,7 +1092,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 				case EVT_ESCAPE_SURDIEL_TALK_03:
 					if (Creature* surdiel = GetCreature(DATA_MAGISTER_SURDIEL))
 						Talk(surdiel, SAY_INFILTRATE_SURDIEL_03);
-					Next(2s);
+					Next(2500ms);
 					break;
 				case EVT_ESCAPE_SURDIEL_TALK_04:
 					if (Creature* surdiel = GetCreature(DATA_MAGISTER_SURDIEL))
@@ -1108,7 +1109,7 @@ class scenario_dalaran_purge : public InstanceMapScript
 							surdiel->SetImmuneToPC(true);
 						}
 					}
-					Next(3s);
+					Next(2s);
 					break;
 				case EVT_ESCAPE_NARASI_IMPRISON:
 					if (Creature* narasi = GetCreature(DATA_NARASI_SNOWDAWN))
@@ -1139,13 +1140,10 @@ class scenario_dalaran_purge : public InstanceMapScript
 							jaina->SetFacingToObject(rommath);
 						Talk(jaina, SAY_ESCAPE_JAINA_01);
 					}
-					// Rommath rejoint Aethas en marchant et fait face a Jaina (qui s'arrete en RommathPos03).
+					// Rommath, reste en RommathPos03, se tourne vers la prison d'Aethas.
 					if (Creature* rommath = GetRommath())
-					{
-						rommath->SetWalk(true);
-						rommath->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_NONE, RommathPos04, true,
-															  RommathPos04.GetAbsoluteAngle(RommathPos03));
-					}
+						if (Creature* aethas = GetAethas())
+							rommath->SetFacingToObject(aethas);
 					// Hathorel court a l'emplacement du portail pour l'ouvrir.
 					if (Creature* hathorel = GetCreature(DATA_MAGISTER_HATHOREL))
 					{
@@ -1153,13 +1151,10 @@ class scenario_dalaran_purge : public InstanceMapScript
 						hathorel->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_NONE, HathorelPos03, true,
 															   HathorelPos03.GetOrientation());
 					}
-					// Temps de marche jusqu'a Aethas (~11 m).
-					Next(5s);
+					Next(2s);
 					break;
 				case EVT_ESCAPE_ROMMATH_SHATTER:
-					// Hathorel, arrive devant l'emplacement du portail, commence a l'ouvrir.
-					if (Creature* hathorel = GetCreature(DATA_MAGISTER_HATHOREL))
-						hathorel->CastSpell(hathorel, SPELL_PORTAL_CHANNELING_03, true);
+					// Rommath libere Aethas a distance, avant de bouger.
 					if (Creature* aethas = GetAethas())
 					{
 						if (Creature* rommath = GetRommath())
@@ -1168,7 +1163,25 @@ class scenario_dalaran_purge : public InstanceMapScript
 						aethas->RemoveAllAuras();
 						aethas->CastSpell(aethas, SPELL_FROST_NOVA_COSMETIC, true);
 					}
+					// Laisse l'anim d'incantation se terminer avant la marche.
 					Next(1500ms);
+					break;
+				case EVT_ESCAPE_ROMMATH_MOVE:
+					// Hathorel, arrive devant l'emplacement du portail, commence a l'ouvrir.
+                    if (Creature* hathorel = GetCreature(DATA_MAGISTER_HATHOREL))
+                    {
+                        hathorel->RemoveAllAuras();
+                        hathorel->CastSpell(hathorel, SPELL_PORTAL_CHANNELING_03, true);
+                    }
+					// Rommath va se placer derriere Aethas et fait face a Jaina (en RommathPos03).
+					if (Creature* rommath = GetRommath())
+					{
+						rommath->SetWalk(true);
+						rommath->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_NONE, RommathPos04, true,
+															  RommathPos04.GetAbsoluteAngle(RommathPos03));
+					}
+					// Temps de marche jusque derriere Aethas (~11 m).
+					Next(4500ms);
 					break;
 				case EVT_ESCAPE_AETHAS_TALK_02:
 					if (Creature* aethas = GetAethas())

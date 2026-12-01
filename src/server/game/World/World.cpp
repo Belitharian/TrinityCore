@@ -688,6 +688,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "PartyRaidWarnings"sv, .DefaultValue = false, .Index = CONFIG_CHAT_PARTY_RAID_WARNINGS },
         { .Name = "CacheDataQueries"sv, .DefaultValue = true, .Index = CONFIG_CACHE_DATA_QUERIES },
         { .Name = "Creature.CheckInvalidPosition"sv, .DefaultValue = false, .Index = CONFIG_CREATURE_CHECK_INVALID_POSITION },
+        { .Name = "Creature.RepositionAgainstNpcs"sv, .DefaultValue = true, .Index = CONFIG_CREATURE_REPOSITION_AGAINST_NPCS },
         { .Name = "GameObject.CheckInvalidPosition"sv, .DefaultValue = false, .Index = CONFIG_GAME_OBJECT_CHECK_INVALID_POSITION },
         { .Name = "CheckGameObjectLoS"sv, .DefaultValue = true, .Index = CONFIG_CHECK_GOBJECT_LOS },
         { .Name = "AllowLoggingIPAddressesInDatabase"sv, .DefaultValue = true, .Index = CONFIG_ALLOW_LOGGING_IP_ADDRESSES_IN_DATABASE },
@@ -1520,6 +1521,9 @@ bool World::SetInitialWorldSettings()
 
     TC_LOG_INFO("server.loading", "Loading Creature template addons...");
     sObjectMgr->LoadCreatureTemplateAddons();
+
+    TC_LOG_INFO("server.loading", "Loading Creature combat stances...");       // Emerald
+    sObjectMgr->LoadCreatureCombatStances();
 
     TC_LOG_INFO("server.loading", "Loading Creature template difficulty...");
     sObjectMgr->LoadCreatureTemplateDifficulty();

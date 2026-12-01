@@ -910,7 +910,12 @@ function MoveBackward(name, speed, x, y, z, o, faceTarget)
 		moveData.teleportToFirstPoint = false
 		moveData.points = { MovePoint:Default() }
 		moveData.points[1].pos = dest
-		moveData.points[1].yaw = yaw
+		-- atan2 donne un angle entre -180 et 180, l acteur est oriente entre 0
+		-- et 360 : -84 contre 276 faisait faire un tour complet a Kalecgos
+		-- pendant son recul. On vise l equivalent le plus proche de son
+		-- orientation actuelle.
+		local current = actor:GetTransform().yaw
+		moveData.points[1].yaw = current + (yaw - current + 540) % 360 - 180
 		actor:WaitMove(moveData)
 		if actor.move ~= token then
 			return

@@ -488,6 +488,7 @@ struct TrinityString
 typedef std::map<ObjectGuid, ObjectGuid> LinkedRespawnContainer;
 typedef std::unordered_map<uint32, CreatureTemplate> CreatureTemplateContainer;
 typedef std::unordered_map<uint32, CreatureAddon> CreatureTemplateAddonContainer;
+typedef std::unordered_map<uint32, CreatureCombatStance> CreatureCombatStanceContainer;
 typedef std::unordered_map<uint32, std::vector<float>> CreatureTemplateSparringContainer;
 typedef std::unordered_map<ObjectGuid::LowType, CreatureData> CreatureDataContainer;
 typedef std::unordered_map<ObjectGuid::LowType, CreatureAddon> CreatureAddonContainer;
@@ -1053,6 +1054,7 @@ class TC_GAME_API ObjectMgr
         GameObjectTemplateAddon const* GetGameObjectTemplateAddon(uint32 entry) const;
         GameObjectOverride const* GetGameObjectOverride(ObjectGuid::LowType spawnId) const;
         CreatureAddon const* GetCreatureTemplateAddon(uint32 entry) const;
+        CreatureCombatStance const* GetCreatureCombatStance(uint32 entry) const;
         std::vector<float> const* GetCreatureTemplateSparringValues(uint32 entry) const;
         uint32 GetCreatureItemLevel(uint32 contentTuningId) const;
         CreatureMovementData const* GetCreatureMovementOverride(ObjectGuid::LowType spawnId) const;
@@ -1222,6 +1224,7 @@ class TC_GAME_API ObjectMgr
         void LoadCreatureLocales();
         void LoadCreatureTemplates();
         void LoadCreatureTemplateAddons();
+        void LoadCreatureCombatStances();
         void LoadCreatureTemplateSparring();
         void LoadCreatureTemplateItemLevels();
         void LoadCreatureTemplate(Field* fields);
@@ -1821,6 +1824,7 @@ class TC_GAME_API ObjectMgr
         std::unordered_map<uint32, CreatureSummonedData> _creatureSummonedDataStore;
         CreatureAddonContainer _creatureAddonStore;
         CreatureTemplateAddonContainer _creatureTemplateAddonStore;
+        CreatureCombatStanceContainer _creatureCombatStanceStore;
         CreatureTemplateSparringContainer _creatureTemplateSparringStore;
         std::unordered_map<uint32, uint32> _creatureItemLevelStore;
         std::unordered_map<ObjectGuid::LowType, CreatureMovementData> _creatureMovementOverrides;
