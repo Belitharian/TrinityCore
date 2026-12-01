@@ -5862,6 +5862,12 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_4, {}, {});
     });
 
+    // Hungering Slash
+    ApplySpellFix({ 1239127 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 1239123, EFFECT_1, {}, {});
+    });
+
     // Controlled Instincts (Frost / Arcane) : "Damage reduced beyond 5 targets" (444483 EFFECT_4)
     ApplySpellFix({ 444487, 444720 }, [](SpellInfo* spellInfo)
     {
