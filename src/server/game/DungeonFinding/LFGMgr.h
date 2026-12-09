@@ -310,6 +310,9 @@ struct LFGDungeonData
     float x, y, z, o;
     uint16 requiredItemLevel;
     uint32 finalDungeonEncounterId;
+    // Emerald - taille du groupe forme par la file (CountTank + CountHealer +
+    // CountDamage de LFGDungeons) : 1 pour les scenarios solo retail
+    uint8 groupSize;
 
     // Helpers
     uint32 Entry() const { return id + (type << 24); }
@@ -367,6 +370,8 @@ class TC_GAME_API LFGMgr
         void SetupGroupMember(ObjectGuid guid, ObjectGuid gguid);
         /// Return Lfg dungeon entry for given dungeon id
         uint32 GetLFGDungeonEntry(uint32 id);
+        /// Emerald - Taille du groupe a former pour ces donjons (MAX_GROUP_SIZE si elles different)
+        uint8 GetDungeonsGroupSize(LfgDungeonSet const& dungeons);
 
         // cs_lfg
         /// Get current player roles

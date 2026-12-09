@@ -1204,13 +1204,13 @@ class scenario_ruins_of_theramore : public InstanceMapScript
 		{
 			if (Creature* jaina = GetJaina())
 			{
-				GameObject* portal = jaina->SummonGameObject(GOB_PORTAL_TO_STORMWIND, jaina->GetPosition(),
+				GameObject* portal = jaina->SummonGameObject(GOB_PORTAL_TO_THERAMORE, jaina->GetPosition(),
 					QuaternionData::fromEulerAnglesZYX(jaina->GetOrientation(), 0.f, 0.f), 0s);
 				if (portal)
 				{
 					portal->SetGoState(GO_STATE_ACTIVE);
 					portal->UseDoorOrButton();
-					portal->SetVignette(VIGNETTE_PORTAL_TO_STORMWIND);
+					portal->SetVignette(VIGNETTE_PORTAL);
 				}
 			}
 			Next(1s);

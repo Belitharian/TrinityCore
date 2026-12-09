@@ -421,7 +421,9 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
     }
 
     // Group with less that MAX_GROUP_SIZE members always compatible
-    if (check.size() == 1 && numPlayers != MAX_GROUP_SIZE)
+    // Emerald - la taille attendue vient des donjons demandes (1 pour un
+    // scenario solo) : un joueur seul y forme directement sa proposition
+    if (check.size() == 1 && numPlayers < sLFGMgr->GetDungeonsGroupSize(QueueDataStore[check.front()].dungeons))
     {
         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) single group. Compatibles", GetDetailedMatchRoles(check));
         LfgQueueDataContainer::iterator itQueue = QueueDataStore.find(check.front());
@@ -519,7 +521,7 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
     }
 
     // Enough players?
-    if (numPlayers != MAX_GROUP_SIZE)
+    if (numPlayers != sLFGMgr->GetDungeonsGroupSize(proposalDungeons))
     {
         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) Compatibles but not enough players({})", GetDetailedMatchRoles(check), numPlayers);
         LfgCompatibilityData data(LFG_COMPATIBLES_WITH_LESS_PLAYERS);

@@ -12,7 +12,7 @@
 #define TRACKING_PATH_01                9
 #define SPECTRAL_BARRIER_COUNT          8
 
-//#define CUSTOM_DEBUG
+#define CUSTOM_DEBUG
 
 enum DLPCreatures
 {
@@ -227,6 +227,7 @@ enum DLPMisc
 	ACTION_HORDE_PORTAL_SPAWN           = 5000002,
 	ACTION_ROMMATH_FOLLOW               = 5000003,  // Rommath suit le joueur (SetGUID GUID_PLAYER avant)
 	ACTION_ROMMATH_STOP_FOLLOW          = 5000004,  // Rommath cesse de suivre (deplacement scripte)
+	ACTION_SAVOR_PREPARE                = 5000005,  // Savor devient attaquable (Les Saccage-Soleil restants)
 
     // Path
     PATH_RATHAELLA_01                   = 1,
@@ -239,10 +240,11 @@ enum DLPMisc
 	GOB_PORTAL_TO_SILVERMOON            = 323854,
 	GOB_MYSTIC_BARRIER_01               = 323860,
     GOB_SPECTRAL_BARRIER                = 345361,
+	GOB_PORTAL_TO_ORGRIMMAR             = 353822,   // Salle de Savor : renforts rok'nah
 	GOB_PORTAL_TO_STORMWIND             = 353823,
 	GOB_ICE_WALL_COLLISION              = 368620,
 	GOB_PORTAL_TO_PRISON                = 1550001,
-	GOB_PORTAL_TO_SEWERS                = 1550002,
+	GOB_PORTAL_TO_SEWERS                = 1550002,  // Desormais le portail de Dalaran de la salle de Savor (decor, renforts)
     GOB_PORTAL_TO_LIBRARY               = 1550003,
 
 	// Criteria Trees
@@ -366,7 +368,7 @@ const Position RommathPos04     = { -885.11f, 4497.48f, 580.31f, 5.77f };
 const Position HathorelPos01    = { -805.92f, 4430.16f, 598.65f, 1.76f };
 const Position HathorelPos02    = { -876.22f, 4489.65f, 580.05f, 2.37f };
 const Position HathorelPos03    = { -891.40f, 4500.38f, 580.08f, 1.85f };   // Face a l'emplacement du portail de fin
-const Position SorinPoint01     = { -856.22f, 4477.19f, 653.60f, 4.78f };
+const Position SorinPoint01     = { -697.56f, 4397.99f, 747.98f, 4.96f };
 const Position EndPortalPos01   = { -893.05f, 4506.48f, 580.45f, 5.59f };
 const Position ElementalPos01   = { -854.50f, 4598.81f, 748.78f, 4.60f };
 

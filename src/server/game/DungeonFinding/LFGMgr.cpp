@@ -43,7 +43,7 @@ namespace lfg
 {
 
 LFGDungeonData::LFGDungeonData() : id(0), name(), map(0), type(0), expansion(0), group(0), contentTuningId(0),
-    difficulty(DIFFICULTY_NONE), seasonal(false), x(0.0f), y(0.0f), z(0.0f), o(0.0f), requiredItemLevel(0), finalDungeonEncounterId(0)
+    difficulty(DIFFICULTY_NONE), seasonal(false), x(0.0f), y(0.0f), z(0.0f), o(0.0f), requiredItemLevel(0), finalDungeonEncounterId(0), groupSize(MAX_GROUP_SIZE)
 {
 }
 
@@ -51,10 +51,14 @@ LFGDungeonData::LFGDungeonData(LFGDungeonsEntry const* dbc) : id(dbc->ID), name(
     type(uint8(dbc->TypeID)), expansion(uint8(dbc->ExpansionLevel)), group(uint8(dbc->GroupID)),
     contentTuningId(uint32(dbc->ContentTuningID)), difficulty(Difficulty(dbc->DifficultyID)),
     seasonal((dbc->Flags[0] & LFG_FLAG_SEASONAL) != 0), x(0.0f), y(0.0f), z(0.0f), o(0.0f),
-    requiredItemLevel(0), finalDungeonEncounterId(0)
+    requiredItemLevel(0), finalDungeonEncounterId(0), groupSize(MAX_GROUP_SIZE)
 {
     if (JournalEncounterEntry const* journalEncounter = sJournalEncounterStore.LookupEntry(dbc->FinalEncounterID))
         finalDungeonEncounterId = journalEncounter->DungeonEncounterID;
+
+    // Emerald - les scenarios solo retail ont 0 tank, 0 soigneur, 1 DPS
+    if (uint32 count = uint32(dbc->CountTank) + dbc->CountHealer + dbc->CountDamage)
+        groupSize = uint8(std::min<uint32>(count, MAX_GROUP_SIZE));
 }
 
 LFGMgr::LFGMgr() : m_QueueTimer(0), m_lfgProposalId(1),
@@ -185,6 +189,21 @@ LFGDungeonData const* LFGMgr::GetLFGDungeon(uint32 id)
         return &(itr->second);
 
     return nullptr;
+}
+
+// Emerald - Taille du groupe a former : celle commune a tous les donjons
+// demandes, sinon un groupe complet (comportement d'origine).
+uint8 LFGMgr::GetDungeonsGroupSize(LfgDungeonSet const& dungeons)
+{
+    uint8 size = 0;
+    for (uint32 dungeonId : dungeons)
+    {
+        LFGDungeonData const* dungeon = GetLFGDungeon(dungeonId);
+        if (!dungeon || (size && dungeon->groupSize != size))
+            return MAX_GROUP_SIZE;
+        size = dungeon->groupSize;
+    }
+    return size ? size : uint8(MAX_GROUP_SIZE);
 }
 
 void LFGMgr::LoadLFGDungeons()
@@ -525,6 +544,9 @@ void LFGMgr::JoinLfg(Player* player, uint8 roles, LfgDungeonSet& dungeons)
             GetCompatibleDungeons(&dungeons, players, &joinData.lockmap, &joinData.playersMissingRequirement, isContinue);
             if (dungeons.empty())
                 joinData.result = LFG_JOIN_NO_SLOTS;
+            // Emerald - un groupe ne peut pas entrer dans un scenario solo
+            else if (players.size() > GetDungeonsGroupSize(dungeons))
+                joinData.result = LFG_JOIN_TOO_MANY_MEMBERS;
         }
     }
 

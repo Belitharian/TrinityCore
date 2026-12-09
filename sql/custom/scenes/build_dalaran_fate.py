@@ -16,6 +16,9 @@ Dalaran de Legion, decale sans rotation. Le generateur resout :
                  relevees en jeu)
   SPAWN(guid)    x, y, z et orientation en degres d un spawn de world.creature
   SV(sort)       SpellVisualID du sort
+  ANIM(EMOTE_X)  AnimID de l emote (SharedDefines.h -> Emotes.db2)
+  POINTS(id)     points d un chemin d origine, decales : { { x, y, z, o }, ... }
+  MODELS(entry)  CreatureDisplayID de l entry : { d1, d2, ... }
 et ajoute en tete de 00_Emerald.lua la table ACTORS (apparence, nom, echelle
 et armes de la base) des entries declarees `xxxCreatureID = n` dans l Init.
 
@@ -61,12 +64,45 @@ PATH_TYPE, PATH_SPLINE = 4, 1       # comme le chemin 5518 de la scene d origine
 # l horizontale).
 BALCONY_GUIDS = (50000212, 50000211)
 BALCONY_MARGIN = 1.5
-PATH_PULL = {5518: BALCONY_MARGIN, 4796: BALCONY_MARGIN, 4830: BALCONY_MARGIN, 4832: BALCONY_MARGIN}
+PATH_PULL = {5518: BALCONY_MARGIN, 4830: BALCONY_MARGIN}
+
+def arc(center, radius, start, end, height, step=20):
+    """Points d un arc autour de center (x, y), de l angle start a end en
+    degrees (0 = est, sens trigonometrique), a la hauteur height (z, ou
+    (z de depart, z d arrivee)). radius : rayon, ou (depart, arrivee)."""
+    r0, r1 = radius if isinstance(radius, tuple) else (radius, radius)
+    z0, z1 = height if isinstance(height, tuple) else (height, height)
+    count = max(1, int(math.ceil(abs(end - start) / step)))
+    points = []
+    for i in range(count + 1):
+        t = i / count
+        angle = math.radians(start + (end - start) * t)
+        r = r0 + (r1 - r0) * t
+        points.append((round(center[0] + math.cos(angle) * r, 3), round(center[1] + math.sin(angle) * r, 3),
+                       round(z0 + (z1 - z0) * t, 3)))
+    return points
+
+
+# Milieu de Jaina et Anduin sur le balcon (spawns 50000212 et 50000211) et
+# hauteur de leurs tetes : centre et visee des plans du balcon.
+BALCONY_CENTER = (-798.754, 4657.200)
+BALCONY_HEAD = 935.6
 
 # Chemins maison, en coordonnees de la map 5003 : { nom: [(x, y, z), ...] }.
 # Cameras aux points releves en jeu (.gps), a hauteur des yeux (+1,5 m) ;
 # cibles sur la tete des personnages filmes.
 CUSTOM_PATHS = {
+    # Balcon, second plan (« Venez avec moi... ») : arc autour du couple, de
+    # derriere Jaina (nord-ouest) jusqu au point « Camera Intro » releve en jeu
+    # (yeux +1,5 m), a 4,4 m du centre : la visee ne passe jamais par la
+    # camera, elle ne tourne pas sur elle-meme.
+    'balcony_cam': arc(BALCONY_CENTER, 4.39, 110, 200, (936.0, 935.342)),
+    'balcony_target': [(BALCONY_CENTER[0], BALCONY_CENTER[1], BALCONY_HEAD)],
+    # Balcon, « Chaque jour, je me demande... » : plan a deux de trois quarts,
+    # depuis le nord-est (cote sol degage), Jaina et Anduin de face avec la
+    # balustrade et le ciel derriere eux ; la camera avance un peu.
+    'closeup_cam': arc(BALCONY_CENTER, (4.6, 4.0), 70, 75, (935.9, 935.7), step=5),
+    'closeup_target': [(BALCONY_CENTER[0], BALCONY_CENTER[1], BALCONY_HEAD - 0.1)],
     # Jaina / Kalecgos : camera « Plan jaina/kalec » qui avance de 0,6 m
     'kalec_cam': [(-800.010, 4479.868, 736.71), (-800.556, 4479.617, 736.71)],
     'kalec_target': [(-808.70, 4475.67, 736.40)],
@@ -76,7 +112,9 @@ CUSTOM_PATHS = {
     'kt_target1': [(-713.325, 4334.388, 739.774)],
     'kt_cam2': [(-732.252, 4364.138, 745.914), (-717.977, 4342.141, 740.773)],
     'kt_target2': [(-726.555, 4353.863, 738.892), (-714.883, 4336.871, 738.974)],
-    'kt_ghoul': [(-726.555, 4353.863, 737.692), (-714.883, 4336.871, 737.774)],
+    # goule qui marche : seulement sa destination, elle part de son spawn
+    # (« Ghoul Path 1 ») sans revenir sur ses pas
+    'kt_ghoul': [(-714.883, 4336.871, 737.774)],
     # Kael thas : travelling de « Kael Plan 1 » a « Kael Plan 2 », sur Kael thas
     'kael_cam': [(-888.415, 4565.434, 748.834), (-897.348, 4555.097, 746.632)],
     'kael_target': [(-902.636, 4548.996, 746.640)],
@@ -112,7 +150,27 @@ def load_paths(ids):
     return paths
 
 
-def resolve(code, used_paths, spawns, visuals):
+def points_table(path):
+    """POINTS(chemin) : les points d un chemin d origine, decales sur la map
+    5003 : { { x, y, z, orientation en degres }, ... } (pour poser des
+    acteurs un par un la ou SpawnActorsAtPoints les poserait)."""
+    rows = []
+    for x, y, z, rx, ry, rz in load_paths([path])[path]:
+        sx, sy, sz = shift(x, y, z)
+        rows.append('{ %s, %s, %s, %s }' % (bs.fmt(round(sx, 3)), bs.fmt(round(sy, 3)), bs.fmt(round(sz, 3)),
+                                            bs.fmt(round(rz, 3))))
+    return '{ ' + ', '.join(rows) + ' }'
+
+
+def models_table(db, entry):
+    """MODELS(entry) : les CreatureDisplayID de l entry (creature_template_model)."""
+    rows = db.query('SELECT CreatureDisplayID FROM creature_template_model WHERE CreatureID = %d ORDER BY Idx' % entry)
+    if not rows:
+        raise bs.BuildError('creature %d sans creature_template_model' % entry)
+    return '{ ' + ', '.join(r[0] for r in rows) + ' }'
+
+
+def resolve(code, used_paths, spawns, visuals, anim, db):
     def xyz(match):
         x, y, z = (float(match.group(i)) for i in (1, 2, 3))
         return ', '.join(bs.fmt(round(v, 3)) for v in shift(x, y, z))
@@ -143,7 +201,10 @@ def resolve(code, used_paths, spawns, visuals):
     code = re.sub(r'\bCUSTOMPATH\(\s*(\w+)\s*\)', custom, code)
     code = re.sub(r'\bSPAWN\(\s*(\d+)\s*\)', spawn, code)
     code = re.sub(r'\bSV\(\s*(\d+)\s*\)', sv, code)
-    left = re.findall(r'\b(XYZ|PATH|CUSTOMPATH|SPAWN|SV)\(', re.sub(r'--[^\n]*', '', code))     # hors commentaires
+    code = re.sub(r'\bANIM\(\s*(EMOTE_\w+)\s*\)', lambda m: str(anim(m.group(1))), code)
+    code = re.sub(r'\bPOINTS\(\s*(\d+)\s*\)', lambda m: points_table(int(m.group(1))), code)
+    code = re.sub(r'\bMODELS\(\s*(\d+)\s*\)', lambda m: models_table(db, int(m.group(1))), code)
+    left = re.findall(r'\b(XYZ|PATH|CUSTOMPATH|SPAWN|SV|ANIM|POINTS|MODELS)\(', re.sub(r'--[^\n]*', '', code))     # hors commentaires
     if left:
         raise bs.BuildError('macro non resolue : %s' % ', '.join(sorted(set(left))))
     return code
@@ -169,6 +230,33 @@ def adjust_paths(paths, center):
     return result
 
 
+# Portails : de vrais GameObjects (arrivee pres du joueur, sortie visible
+# seulement apres la scene), d'affichage maison absent de la DB2
+PROP_EXCLUDED = (323842, 1550031, 1550025)
+
+
+def props_table(db):
+    """PROPS : GameObjects spawn sur la map (world.gameobject), modele lu dans
+    GameObjectDisplayInfo.db2 : { modele, x, y, z, orientation en degres, taille }.
+    La scene les fait apparaitre : le serveur n envoie au client que les
+    objets proches du joueur."""
+    displays = wdc5.read_wdc5(os.path.join(DBC, 'GameObjectDisplayInfo.db2'))
+    rows = db.query('SELECT g.guid, g.id, t.displayId, t.size, g.position_x, g.position_y, g.position_z, g.orientation '
+                    'FROM gameobject g JOIN gameobject_template t ON t.entry = g.id '
+                    'WHERE g.map = %d AND g.id NOT IN (%s) ORDER BY g.guid'
+                    % (MAP_ID, ', '.join(str(e) for e in PROP_EXCLUDED)))
+    lines = []
+    for guid, entry, display, size, x, y, z, o in rows:
+        info = displays.get(int(display))
+        if not info or not info[1]:
+            raise bs.BuildError('gameobject %s (%s) : display %s absent de GameObjectDisplayInfo.db2' % (guid, entry, display))
+        lines.append('\t{ fid(%d), %s, %s, %s, %s, %s },   -- guid %s, entry %s'
+                     % (info[1], bs.fmt(float(x)), bs.fmt(float(y)), bs.fmt(float(z)),
+                        bs.fmt(round(math.degrees(float(o)), 3)), bs.fmt(float(size or 1)), guid, entry))
+    return ('-- Decor : GameObjects de la map %d (world.gameobject), modele, x, y, z,\n'
+            '-- orientation en degres, taille.\nPROPS =\n{\n%s\n}\n\n' % (MAP_ID, '\n'.join(lines)))
+
+
 def actors_table(resolver, entries):
     rows = []
     for entry in entries:
@@ -192,8 +280,8 @@ def build(date):
     db = bs.Database()
     try:
         resolver = bs.Resolver(db)
-        resolved = {f: resolve(code, used_paths, resolver.spawn, resolver.visuals) for f, code in sources.items()}
-        resolved[files[0]] = actors_table(resolver, entries) + resolved[files[0]]
+        resolved = {f: resolve(code, used_paths, resolver.spawn, resolver.visuals, resolver.anim, db) for f, code in sources.items()}
+        resolved[files[0]] = actors_table(resolver, entries) + props_table(db) + resolved[files[0]]
         balcony = [resolver.spawn(guid) for guid in BALCONY_GUIDS]
     finally:
         db.close()

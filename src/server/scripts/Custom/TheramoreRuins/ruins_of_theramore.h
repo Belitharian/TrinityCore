@@ -13,7 +13,8 @@
  *   5015 Les pilleurs            -> Jaina massacre les pillards, les joueurs l'aident
  *   5016 Le dernier survivant    -> Jaina acheve le chef avec l'eclat de miroir
  *   5017 Retour a l'envoyeur     -> les docks, puis l'iris au fond du cratere
- *   5018 Un regard sur le futur  -> portail vers Hurlevent
+ *   5018 Un regard sur le futur  -> portail vers Theramore (quete Brise-peur,
+ *                                   provisoire tant qu'Orgrimmar n'existe pas)
  *
  * NOTE encodage : tous les commentaires sont en francais SANS accents
  * (l'encodage TrinityCore casse sur les caracteres non-ASCII).
@@ -215,7 +216,7 @@ enum RFTMisc
 {
 	// GameObjects
 	GOB_BROKEN_GLASS                    = 266093,   // L'eclat du miroir de communication de Jaina
-	GOB_PORTAL_TO_STORMWIND             = 353823,
+	GOB_PORTAL_TO_THERAMORE             = 1550027,  // Portail de fin : retour a Theramore (go_ruins_portal_to_theramore)
 	GOB_LOST_PAGE                       = 1550024,  // Pages de la bibliotheque de Jaina (GO maison, modele worgen_paper_04 ; remplace 620533)
 	GOB_THERAMORE_BANNER                = 214965,   // Etendard pille (go_theramore_banner)
 
@@ -258,7 +259,7 @@ enum RFTMisc
 	VIGNETTE_JAINA_PROUDMOORE           = 50027,    // Celle de la Purge : icone de heros d'Alliance (dore)
 	VIGNETTE_HORDE_TROOPS               = 50006,    // Pillards : surbrillance seule (partagee avec la Purge)
 	VIGNETTE_HORDE_WARLORD              = 50007,    // Chef des pillards : icone de heros de la Horde (dore), sur la carte
-	VIGNETTE_PORTAL_TO_STORMWIND        = 50030,    // Celle de la Purge
+	VIGNETTE_PORTAL                     = 50029,    // « Portail »
 	VIGNETTE_PILLAGED_STANDARD          = 50032,    // Etendards pilles : banniere d'Alliance sur la minimap
 };
 

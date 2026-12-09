@@ -220,6 +220,7 @@ class TC_API_EXPORT CustomAI : public ScriptedAI
             RandomMovement  = 9001,
             TeleportSettle  = 9002,
             Encircle        = 9003,
+            EncircleCooldown = 9004,
         };
 
         static constexpr float JUMP_SPEED = 6.f;

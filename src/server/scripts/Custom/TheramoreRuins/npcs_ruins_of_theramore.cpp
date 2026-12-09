@@ -9,6 +9,8 @@
  *   - npc_roknah_warlord             : chef des pillards, ne meurt pas de lui-meme
  *     (il passe a genoux a 20% PV et attend le finisher scripte de Jaina)
  *   - go_theramore_banner            : etendard pille, ramassable pendant la phase Looters
+ *   - go_ruins_portal_to_theramore   : portail de fin, retour a Theramore (quete Brise-peur)
+ *   - go_theramore_portal_to_dalaran : portail de Theramore (map 1) vers le Destin de Dalaran
  *   - spell_ruins_frigid_shards      : Frigid Shards (354933), lance par la Jaina de la Purge
  *   - spell_ruins_flaming_twisters   : Flaming Twisters (1283566) de Jaina
  *   - at_ruins_flaming_twister       : la tornade de feu (areatrigger 41584)
@@ -21,9 +23,12 @@
 #include "Containers.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
+#include "Group.h"
 #include "InstanceScript.h"
 #include "MotionMaster.h"
+#include "ObjectMgr.h"
 #include "Player.h"
+#include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
@@ -320,6 +325,60 @@ struct go_theramore_banner : public GameObjectAI
 };
 
 // =========================================================================
+// go_ruins_portal_to_theramore - Portail de fin des Ruines
+// =========================================================================
+// Ouvert par Jaina a la fin du scenario (HandleLeaveOpenPortal). Provisoire
+// tant que l'attaque d'Orgrimmar n'existe pas : il mene directement au retour
+// a Theramore avec Jaina et Kalecgos (quete Brise-peur,
+// sql/custom/world/2026_12_08_04_world_theramore_fearbreaker.sql).
+//
+// Le joueur entre par la file LFG de la Bataille (Ziradormi) et garde son
+// groupe LFG jusqu'ici : le quitter le renvoie a son point d'inscription,
+// pres de Ziradormi, et libere l'instance (LFGGroupScript::OnRemoveMember) ;
+// la prochaine inscription repart de zero. Sans groupe LFG (GM, tests), il
+// est teleporte au meme endroit.
+struct go_ruins_portal_to_theramore : public GameObjectAI
+{
+	go_ruins_portal_to_theramore(GameObject* go) : GameObjectAI(go) { }
+
+	static constexpr uint32 QUEST_FEARBREAKER = 500002;
+	static constexpr uint32 MAP_KALIMDOR      = 1;
+
+	bool OnGossipHello(Player* player) override
+	{
+		Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_FEARBREAKER);
+		if (quest && player->GetQuestStatus(QUEST_FEARBREAKER) == QUEST_STATUS_NONE && player->CanTakeQuest(quest, false))
+			player->AddQuestAndCheckCompletion(quest, me);
+
+		Group* group = player->GetGroup();
+		if (group && group->isLFGGroup())
+			Player::RemoveFromGroup(group, player->GetGUID(), GROUP_REMOVEMETHOD_LEAVE);
+		else
+			player->TeleportTo(MAP_KALIMDOR, -3781.0f, -4218.5f, 6.6f, 4.7f);
+		return true;
+	}
+};
+
+// =========================================================================
+// go_theramore_portal_to_dalaran - Portail de Theramore vers Dalaran
+// =========================================================================
+// Monde ouvert (map 1). Visible une fois la quete Brise-peur rendue : Jaina
+// est partie pour Dalaran. Arrivee devant le portail d'entree du Destin de
+// Dalaran (map 5003, point .tele JainaConvo).
+struct go_theramore_portal_to_dalaran : public GameObjectAI
+{
+	go_theramore_portal_to_dalaran(GameObject* go) : GameObjectAI(go) { }
+
+	static constexpr uint32 MAP_DALARAN_FATE = 5003;
+
+	bool OnGossipHello(Player* player) override
+	{
+		player->TeleportTo(MAP_DALARAN_FATE, -800.404f, 4670.81f, 931.243f, 4.839f);
+		return true;
+	}
+};
+
+// =========================================================================
 // SpellScripts
 // =========================================================================
 
@@ -466,6 +525,10 @@ void AddSC_npcs_ruins_of_theramore()
 	RegisterRuinsAI(npc_roknah_warlord);
 
 	RegisterGameObjectAI(go_theramore_banner);
+
+	// Monde ouvert : lien provisoire Ruines -> Theramore -> Dalaran
+	RegisterGameObjectAI(go_ruins_portal_to_theramore);
+	RegisterGameObjectAI(go_theramore_portal_to_dalaran);
 
 	RegisterSpellScript(spell_ruins_frigid_shards);
 	RegisterSpellScript(spell_ruins_flaming_twisters);

@@ -25,9 +25,12 @@
 #include "AreaTriggerAI.h"
 #include "DB2Stores.h"
 #include "GridNotifiers.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "PetDefines.h"
 #include "Player.h"
 #include "ScriptMgr.h"
+#include "ScriptedCreature.h"
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
@@ -159,6 +162,15 @@ enum MageSpells
 	SPELL_MAGE_SPELLFIRE_SPHERES                 = 448601,
 	SPELL_MAGE_SPELLFIRE_SPHERES_GENERATOR       = 449849,
 	SPELL_MAGE_SPELLFIRE_SPHERE                  = 448604,
+	SPELL_MAGE_COMBUSTION                        = 190319,
+	SPELL_MAGE_COMBUSTION_NPC                    = 413004,
+	SPELL_MAGE_INVOCATION_ARCANE_PHOENIX         = 448658,
+	SPELL_MAGE_ARCANE_PHOENIX                    = 448659,
+	SPELL_MAGE_CODEX_OF_THE_SUNSTRIDERS          = 449382,
+	SPELL_MAGE_ARCANE_PHOENIX_PYROBLAST          = 450461,
+	SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_IN        = 452021,
+	SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_OUT       = 452042,
+	SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_DELAY     = 452714,
 
 	// NPC
 	SPELL_MAGE_FLURRY_NPC                        = 284858,
@@ -168,6 +180,16 @@ enum MageSpells
 
 	SPELL_MAGE_ARCANE_BLAST_NPC                  = 291336,
 	SPELL_MAGE_ARCANE_BARRAGE_NPC                = 44425
+};
+
+enum MageCreatures
+{
+	NPC_MAGE_ARCANE_PHOENIX                      = 223453
+};
+
+enum MageActions
+{
+	ACTION_MAGE_ARCANE_PHOENIX_LEAVE             = 1
 };
 
 // Visuels des spheres de feu-sorcier flottant autour du mage (1 par stack de Sphere de feu-sorcier).
@@ -1234,8 +1256,9 @@ class spell_mage_heat_shimmer_remove : public SpellScript
 // 44448 - Pyroblast Clearcasting Driver
 class spell_mage_hot_streak : public AuraScript
 {
-	// Sorts de feu des PNJ (sans famille Mage) : Fire Blast, Phoenix Flames (degats), Scorch, Fireball.
-	static constexpr std::array<uint32, 4> NpcFireSpells = { 108853, 257542, 296457, 338914 };
+	// Sorts de feu des PNJ (sans famille Mage) : Fire Blast, Phoenix Flames (degats), Scorch, Fireball,
+	// Fireball (Magistere Brasael).
+	static constexpr std::array<uint32, 5> NpcFireSpells = { 108853, 257542, 296457, 338914, 283953 };
 
 	bool Validate(SpellInfo const* /*spellInfo*/) override
 	{
@@ -1329,10 +1352,15 @@ class spell_mage_hot_streak_ignite_marker : public SpellScript
 	int32 CalcCastTime(int32 castTime) override
 	{
 		// Creature : pas de SpellMod, la presence du buff suffit (consomme dans ConsumeForCreature).
+		// Le SpellMod de Bonne serie qui rend le sort instantane ne s'applique pas non plus :
+		// on annule ici le temps d'incantation.
 		if (GetCaster()->IsCreature())
+		{
 			_affectedByHotStreak = GetCaster()->HasAura(SPELL_MAGE_HOT_STREAK);
-		else
-			_affectedByHotStreak = GetSpell()->m_appliedMods.contains(GetCaster()->GetAura(SPELL_MAGE_HOT_STREAK));
+			return _affectedByHotStreak ? 0 : castTime;
+		}
+
+		_affectedByHotStreak = GetSpell()->m_appliedMods.contains(GetCaster()->GetAura(SPELL_MAGE_HOT_STREAK));
 		return castTime;
 	}
 
@@ -1730,6 +1758,300 @@ class spell_mage_spellfire_spheres_generator : public AuraScript
 	{
 		OnEffectPeriodic += AuraEffectPeriodicFn(spell_mage_spellfire_spheres_generator::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
 	}
+};
+
+// Combustion du lanceur : celle des joueurs (190319) ou celle des PNJ (413004).
+static Aura* GetCombustionAura(Unit const* unit)
+{
+	if (Aura* combustion = unit->GetAura(SPELL_MAGE_COMBUSTION))
+		return combustion;
+
+	return unit->GetAura(SPELL_MAGE_COMBUSTION_NPC);
+}
+
+// Retire toutes les spheres de feu-sorcier (aura 448604 et visuels) et renvoie leur nombre.
+static uint8 ConsumeSpellfireSpheres(Unit* caster)
+{
+	Aura const* spheres = caster->GetAura(SPELL_MAGE_SPELLFIRE_SPHERE);
+	uint8 const stacks = spheres ? spheres->GetStackAmount() : 0;
+
+	caster->RemoveAurasDueToSpell(SPELL_MAGE_SPELLFIRE_SPHERE);
+	for (uint32 visual : SpellfireSphereVisuals)
+		caster->RemoveAurasDueToSpell(visual);
+
+	return stacks;
+}
+
+// Puissance des sorts empruntee au maitre pour les invocations d'un PNJ. Elles n'ont aucun
+// bonus de gardien (Guardian::SetBonusDamage n'est renseigne que pour un maitre joueur), et
+// hors gardien leur SP de PNJ suit leur propre niveau : les sorts de joueur qu'elles lancent
+// (BasePoints nuls, tout passe par le coefficient) prennent donc la SP du maitre a la place.
+static void ApplySummonerSpellPower(Unit* caster, SpellInfo const* spellInfo, SpellEffectInfo const& spellEffectInfo, int32& flatMod)
+{
+	TempSummon* summon = caster->ToTempSummon();
+	if (!summon)
+		return;
+
+	Unit* summoner = summon->GetSummonerUnit();
+	if (!summoner || summoner->IsPlayer())
+		return;
+
+	SpellSchoolMask const schoolMask = spellInfo->GetSchoolMask();
+	int32 const ownSpellPower = caster->SpellBaseDamageBonusDone(schoolMask);
+	int32 const summonerSpellPower = summoner->SpellBaseDamageBonusDone(schoolMask);
+	flatMod += int32((summonerSpellPower - ownSpellPower) * spellEffectInfo.BonusCoefficient);
+}
+
+// 448658 - Invocation: Arcane Phoenix (attached to 190319 - Combustion and 413004 - Combustion (PNJ))
+// "Lorsque vous lancez Combustion, invoque un phenix arcanique pour vous aider au combat."
+class spell_mage_invocation_arcane_phoenix : public SpellScript
+{
+	bool Validate(SpellInfo const* /*spellInfo*/) override
+	{
+		return ValidateSpellInfo({ SPELL_MAGE_INVOCATION_ARCANE_PHOENIX, SPELL_MAGE_ARCANE_PHOENIX });
+	}
+
+	bool Load() override
+	{
+		return GetCaster()->HasAura(SPELL_MAGE_INVOCATION_ARCANE_PHOENIX);
+	}
+
+	// Apres le cast : l'aura de Combustion est deja posee, le phenix peut s'aligner sur sa duree.
+	void SummonPhoenix() const
+	{
+		Unit* caster = GetCaster();
+
+		// Un seul phenix : le precedent s'envole (voir spell_mage_arcane_phoenix::HandleRemove)
+		caster->RemoveAurasDueToSpell(SPELL_MAGE_ARCANE_PHOENIX);
+		caster->CastSpell(caster, SPELL_MAGE_ARCANE_PHOENIX, CastSpellExtraArgsInit{
+			.TriggerFlags = TRIGGERED_FULL_MASK,
+			.TriggeringSpell = GetSpell()
+		});
+	}
+
+	void Register() override
+	{
+		AfterCast += SpellCastFn(spell_mage_invocation_arcane_phoenix::SummonPhoenix);
+	}
+};
+
+// 448659 - Arcane Phoenix
+// Invoque le phenix (effet 0) et pose sur le mage une aura qui dure autant que Combustion
+// (effet 1, tic d'une seconde). Avec Codex des Haut-Soleil (449382), le phenix consomme a
+// son arrivee toutes les spheres de feu-sorcier du mage : chacune augmente les degats des
+// sorts du mage pendant Combustion (spell_mage_codex_of_the_sunstriders_damage).
+class spell_mage_arcane_phoenix : public AuraScript
+{
+	bool Validate(SpellInfo const* /*spellInfo*/) override
+	{
+		return ValidateSpellInfo({ SPELL_MAGE_SPELLFIRE_SPHERE, SPELL_MAGE_CODEX_OF_THE_SUNSTRIDERS });
+	}
+
+	void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+	{
+		Unit* target = GetTarget();
+
+		// Combustion peut durer plus longtemps que l'aura (talents)
+		if (Aura const* combustion = GetCombustionAura(target))
+		{
+			if (combustion->GetDuration() > GetDuration())
+			{
+				SetMaxDuration(combustion->GetDuration());
+				SetDuration(combustion->GetDuration());
+			}
+		}
+
+		if (target->HasAura(SPELL_MAGE_CODEX_OF_THE_SUNSTRIDERS))
+			_consumedSpheres = ConsumeSpellfireSpheres(target);
+	}
+
+	// Combustion terminee (ou dissipee) : le phenix s'en va avec elle.
+	void HandlePeriodic(AuraEffect const* /*aurEff*/)
+	{
+		if (!GetCombustionAura(GetTarget()))
+			Remove();
+	}
+
+	// Le phenix se dissout (npc_mage_arcane_phoenix::DoAction).
+	void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+	{
+		Unit* target = GetTarget();
+
+		std::list<Creature*> phoenixes;
+		target->GetCreatureListWithEntryInGrid(phoenixes, NPC_MAGE_ARCANE_PHOENIX, 200.f);
+		for (Creature* phoenix : phoenixes)
+			if (TempSummon* summon = phoenix->ToTempSummon())
+				if (summon->GetSummonerGUID() == target->GetGUID())
+					if (CreatureAI* ai = summon->AI())
+						ai->DoAction(ACTION_MAGE_ARCANE_PHOENIX_LEAVE);
+	}
+
+	void Register() override
+	{
+		AfterEffectApply += AuraEffectApplyFn(spell_mage_arcane_phoenix::HandleApply, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+		OnEffectPeriodic += AuraEffectPeriodicFn(spell_mage_arcane_phoenix::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+		AfterEffectRemove += AuraEffectRemoveFn(spell_mage_arcane_phoenix::HandleRemove, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+	}
+
+	uint8 _consumedSpheres = 0;
+
+public:
+	// Spheres consommees par le phenix actuel du mage (0 sans phenix ou sans Codex).
+	static uint8 GetConsumedSpheres(Unit const* owner)
+	{
+		if (Aura const* aura = owner->GetAura(SPELL_MAGE_ARCANE_PHOENIX))
+			if (spell_mage_arcane_phoenix const* script = aura->GetScript<spell_mage_arcane_phoenix>())
+				return script->_consumedSpheres;
+		return 0;
+	}
+};
+
+// 449382 - Codex of the Sunstriders
+// "Chaque sphere consommee augmente vos degats des sorts pendant Combustion de $s2 %."
+// Les PNJ n'ont pas de spellmods : le bonus est applique sur les degats directs des sorts,
+// tant que le phenix (donc Combustion) est la.
+class spell_mage_codex_of_the_sunstriders_damage : public UnitScript
+{
+public:
+	spell_mage_codex_of_the_sunstriders_damage() : UnitScript("spell_mage_codex_of_the_sunstriders_damage") { }
+
+	void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage, SpellInfo const* /*spellInfo*/) override
+	{
+		if (!attacker || damage <= 0)
+			return;
+
+		AuraEffect const* codex = attacker->GetAuraEffect(SPELL_MAGE_CODEX_OF_THE_SUNSTRIDERS, EFFECT_1);
+		if (!codex)
+			return;
+
+		if (uint8 const spheres = spell_mage_arcane_phoenix::GetConsumedSpheres(attacker))
+			AddPct(damage, spheres * codex->GetAmount());
+	}
+};
+
+// 450461 - Pyroblast (Phenix arcanique)
+// BasePoints nuls, tout passe par le coefficient : le phenix d'un PNJ prend la SP de son maitre.
+class spell_mage_arcane_phoenix_pyroblast : public SpellScript
+{
+	void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* /*victim*/, int32& /*damage*/, int32& flatMod, float& /*pctMod*/) const
+	{
+		ApplySummonerSpellPower(GetCaster(), GetSpellInfo(), spellEffectInfo, flatMod);
+	}
+
+	void Register() override
+	{
+		CalcDamage += SpellCalcDamageFn(spell_mage_arcane_phoenix_pyroblast::CalculateDamage);
+	}
+};
+
+// 223453 - Arcane Phoenix
+// Plane au-dessus de son maitre pendant Combustion et lance Explosion pyrotechnique
+// (450461) en boucle sur la cible de celui-ci.
+struct npc_mage_arcane_phoenix : public ScriptedAI
+{
+	npc_mage_arcane_phoenix(Creature* creature) : ScriptedAI(creature) { }
+
+	void IsSummonedBy(WorldObject* summoner) override
+	{
+		Unit* owner = summoner->ToUnit();
+		if (!owner)
+			return;
+
+		_ownerGUID = owner->GetGUID();
+
+		// Sa duree est celle de l'aura Phenix arcanique (448659), alignee sur Combustion
+		if (TempSummon* summon = me->ToTempSummon())
+			summon->SetTempSummonType(TEMPSUMMON_MANUAL_DESPAWN);
+
+		me->SetFaction(owner->GetFaction());
+		me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
+		me->SetReactState(REACT_PASSIVE);
+
+		// En vol, en levitation au-dessus du sol. Son gabarit est FLOATING | SESSILE : le
+		// core coupe la gravite sans changer l'AnimTier, et ne le met jamais a jour sur une
+		// creature enracinee. On force donc l'animation de vol (aussi dans creature_template_addon).
+		me->SetCanFly(true);
+		me->SetDisableGravity(true);
+		me->SetHoverHeight(HOVER_HEIGHT);
+		me->SetHover(true);
+		me->SetAnimTier(AnimTier::Fly);
+		me->GetMotionMaster()->MoveFollow(owner, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+
+		// Apparition
+		DoCastSelf(SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_IN, TRIGGERED_FULL_MASK);
+	}
+
+	// Depart (fin de Combustion) : court delai (452714), puis dissolution (452042).
+	void DoAction(int32 action) override
+	{
+		if (action != ACTION_MAGE_ARCANE_PHOENIX_LEAVE || _leaving)
+			return;
+
+		_leaving = true;
+		me->InterruptNonMeleeSpells(false);
+		me->GetMotionMaster()->Clear();
+		me->StopMoving();
+		DoCastSelf(SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_DELAY, TRIGGERED_FULL_MASK);
+		me->DespawnOrUnsummon(LEAVE_DESPAWN_DELAY);
+	}
+
+	void UpdateAI(uint32 diff) override
+	{
+		Unit* owner = ObjectAccessor::GetUnit(*me, _ownerGUID);
+		if (!owner || !owner->IsAlive())
+		{
+			me->DespawnOrUnsummon();
+			return;
+		}
+
+		if (_leaving)
+		{
+			// Fin du delai : il se dissout
+			if (!_dissolved && !me->HasAura(SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_DELAY))
+			{
+				DoCastSelf(SPELL_MAGE_ARCANE_PHOENIX_DISSOLVE_OUT, TRIGGERED_FULL_MASK);
+				_dissolved = true;
+			}
+			return;
+		}
+
+		// Aura retiree sans passer par HandleRemove (ne devrait pas arriver)
+		if (!owner->HasAura(SPELL_MAGE_ARCANE_PHOENIX))
+		{
+			DoAction(ACTION_MAGE_ARCANE_PHOENIX_LEAVE);
+			return;
+		}
+
+		if (_castTimer > diff)
+		{
+			_castTimer -= diff;
+			return;
+		}
+
+		_castTimer = PYROBLAST_INTERVAL_MS;
+
+		Unit* victim = owner->GetVictim();
+		if (!victim || !me->IsValidAttackTarget(victim) || !me->IsWithinDistInMap(victim, 40.f))
+			return;
+
+		// Tourne vers le joueur et tire directement sur lui
+		me->SetFacingToObject(victim);
+		me->CastSpell(victim, SPELL_MAGE_ARCANE_PHOENIX_PYROBLAST, TRIGGERED_IGNORE_CAST_IN_PROGRESS);
+	}
+
+	// Ni poursuite ni retour au point d'apparition : il reste aupres de son maitre
+	void AttackStart(Unit* /*who*/) override { }
+	void EnterEvadeMode(EvadeReason /*why*/) override { }
+
+private:
+	static constexpr Milliseconds LEAVE_DESPAWN_DELAY = 2500ms;
+	static constexpr uint32 PYROBLAST_INTERVAL_MS = 1500;
+	static constexpr float HOVER_HEIGHT = 4.f;
+
+	ObjectGuid _ownerGUID;
+	uint32 _castTimer = 1000;
+	bool _leaving = false;
+	bool _dissolved = false;
 };
 
 // 443739 - Splintering Sorcery
@@ -3261,6 +3583,11 @@ void AddSC_mage_spell_scripts()
 	RegisterSpellScript(spell_mage_shatter);
 	RegisterSpellScript(spell_mage_spellfire_spheres);
 	RegisterSpellScript(spell_mage_spellfire_spheres_generator);
+	RegisterSpellScript(spell_mage_invocation_arcane_phoenix);
+	RegisterSpellScript(spell_mage_arcane_phoenix);
+	new spell_mage_codex_of_the_sunstriders_damage();
+	RegisterSpellScript(spell_mage_arcane_phoenix_pyroblast);
+	RegisterCreatureAI(npc_mage_arcane_phoenix);
 	RegisterSpellScript(spell_mage_splintering_sorcery);
 	RegisterSpellScript(spell_mage_spontaneous_combustion);
 	RegisterSpellScript(spell_mage_supernova);

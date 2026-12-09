@@ -13323,11 +13323,24 @@ void Unit::NearTeleportTo(TeleportLocation const& target, bool casting)
         player->TeleportTo(target, TELE_TO_NOT_LEAVE_TRANSPORT | TELE_TO_NOT_LEAVE_COMBAT | (casting ? TELE_TO_SPELL : TELE_TO_NONE));
     else
     {
+        // Emerald : DisableSpline ne coupe le spline que cote serveur. Le client,
+        // lui, continue de jouer le deplacement en cours (MovePoint, MoveJump...)
+        // apres le paquet de teleport : la creature blinke puis repart, souvent
+        // en l'air, le long de l'ancienne trajectoire. On lui envoie donc un arret
+        // explicite a la position d'arrivee.
+        bool const wasMoving = !movespline->Finalized();
+
         DisableSpline();
         GetMotionMaster()->InterruptOnTeleport();
         SendTeleportPacket(target);
         UpdatePosition(target.Location, true);
         UpdateObjectVisibility();
+
+        if (wasMoving)
+        {
+            Movement::MoveSplineInit init(this);
+            init.Stop(true);
+        }
     }
 }
 

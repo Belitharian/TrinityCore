@@ -60,8 +60,8 @@ kelthuzadCreatureID = 500031
 undeadCreatureID = 3
 
 genericFOV90 = 368
-cameraLoc1 = PATH(4796)
-cameraLoc1Target = PATH(4800)
+cameraLoc1 = CUSTOMPATH(balcony_cam)          -- Emerald : arc par derriere Jaina
+cameraLoc1Target = CUSTOMPATH(balcony_target)  -- Emerald : visee sur Jaina et Anduin
 
 kaelthasCam = CUSTOMPATH(kael_cam)
 kaelthasCamTarget = CUSTOMPATH(kael_target)
@@ -69,8 +69,8 @@ kaelthasCamTarget = CUSTOMPATH(kael_target)
 jainaCloseUpCam = PATH(4830)
 jainaCloseUpCamTarget = PATH(4831)
 
-anduinCloseUpCam = PATH(4832)
-anduinCloseUpCamTarget = PATH(4833)
+anduinCloseUpCam = CUSTOMPATH(closeup_cam)    -- Emerald : plan a deux, Anduin visible
+anduinCloseUpCamTarget = CUSTOMPATH(closeup_target)
 
 kalecgosCam = CUSTOMPATH(kalec_cam)
 kalecgosCamTarget = CUSTOMPATH(kalec_target)
@@ -93,8 +93,12 @@ introCam = PATH(5518)
 introCamTarget = PATH(5519)
 
 --Balcony Actors Init-- (Emerald : aux positions des spawns, sans smooth phase)
-anduin = SpawnAs(anduinCreatureID, SPAWN(50000211), nil, true)
-jaina = SpawnAs(jainaCreatureID, SPAWN(50000212), nil, true)
+-- Orientation courante des vrais PNJ (l introduction les a tournes), envoyee
+-- par le serveur juste avant la scene ; a defaut, celle du spawn.
+ANDUIN_SPAWN = { SPAWN(50000211) }
+JAINA_SPAWN = { SPAWN(50000212) }
+anduin = SpawnAs(anduinCreatureID, ANDUIN_SPAWN[1], ANDUIN_SPAWN[2], ANDUIN_SPAWN[3], CurrentFacing(WORLD_STATE_ANDUIN_FACING, ANDUIN_SPAWN[4]), nil, true)
+jaina = SpawnAs(jainaCreatureID, JAINA_SPAWN[1], JAINA_SPAWN[2], JAINA_SPAWN[3], CurrentFacing(WORLD_STATE_JAINA_FACING, JAINA_SPAWN[4]), nil, true)
 scene:TriggerServerEvent("Ready")      -- Emerald : le serveur masque les vrais Jaina et Anduin
 SendTrigger("smooth phase complete")
 
@@ -109,9 +113,19 @@ end
 kalec = SpawnAs(kalecgosCreatureID, KALEC_POINT_1[1], KALEC_POINT_1[2], KALEC_POINT_1[3], KALEC_POINT_1[4], nil, true)
 jaina2 = SpawnAs(jainaMemoryCreatureID, JAINA_MEMORY_POINT[1], JAINA_MEMORY_POINT[2], JAINA_MEMORY_POINT[3], JAINA_MEMORY_POINT[4], nil, true)
 
+--Decor-- (Emerald : livre de Jaina et Kalecgos, chaudron et parchemin de Kel Thuzad)
+SpawnProps()
+
 --Sunreavers and Silver Covenant Scene Init--
-sunreavers = SpawnAsAtPoints(sunreaverCreatureID, PATH(4842), true)
-silvers = SpawnAsAtPoints(silverCreatureID, PATH(4843), true)
+-- Emerald : une foule melee aux points d origine (chemins 4842 et 4843),
+-- chaque personne avec un modele tire au hasard dans son type.
+CROWD_SUNREAVER  = { name = "Citoyen saccage-soleil",       models = MODELS(500019) }
+CROWD_SILVER     = { name = "Agent du Concordat argenté",  models = MODELS(68692) }
+CROWD_DALARAN    = { name = "Citoyen de Dalaran",           models = MODELS(500016) }
+CROWD_STORMWIND  = { name = "Citoyen de Hurlevent",         models = MODELS(171420) }
+CROWD_SILVERMOON = { name = "Citoyen de Lune-d'Argent",     models = MODELS(251726) }
+sunreavers = SpawnCrowd(POINTS(4842), { CROWD_SUNREAVER, CROWD_SILVERMOON, CROWD_SUNREAVER, CROWD_DALARAN })
+silvers = SpawnCrowd(POINTS(4843), { CROWD_SILVER, CROWD_STORMWIND, CROWD_SILVER, CROWD_DALARAN })
 aethas = SpawnAs(aethasCreatureID, -746.372742, 4539.146973, 728.524414, 307.73, nil, true) -- Emerald : releve en jeu (map 5003)
 
 --Kel'thuzad Scene Init--
@@ -123,118 +137,73 @@ kelthuzad = SpawnAs(kelthuzadCreatureID, KELTHUZAD_POINT[1], KELTHUZAD_POINT[2],
 SendTrigger("scene start")
 
 --Cue Action--
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69446) -- VO Line 1 (Hate Garrosh)
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-jaina:WaitBroadcastSoundComplete()
-Wait(.5)
+-- Emerald : chaque replique passe par Speak (00_Emerald.lua), qui anime
+-- l acteur sur toute la duree de sa voix (durees des sons frFR, SoundKits
+-- 34311 a 34323 et 34180 / 34181). Les signaux de camera gardent leur place
+-- par rapport au debut de la replique, comme dans l original.
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69447) -- VO Line 1 (Follow me)
+Speak(jaina, 69446, 4.394) -- VO Line 1 (Hate Garrosh)
+WaitSpeech()
 
+-- « Venez avec moi... » (69447) retiree : Jaina et Anduin ne marchent plus.
+-- Ses signaux restent, ils lancent le second plan du balcon.
 SendTrigger("Jaina - Walk outside")
 SendTrigger("Anduin - Walk outside")
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(2)
-Wait(.5)
+Wait(1)
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69448) -- VO Line 2 (Decimate Orgrimmar)
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-Wait(.5)
+Speak(jaina, 69448, 7.648) -- VO Line 2 (Decimate Orgrimmar)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69449) -- VO Line 4 (Kalecgos)
+Speak(jaina, 69449, 6.026) -- VO Line 4 (Kalecgos)
 SendTrigger("Jaina - face Anduin")
 SendTrigger("Jaina - stroll")
 Wait(1)
 SendTrigger("Camera - kalecgos Cam")
-Wait(4)
-Wait(2)
-Wait(.5)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 70258) -- VO Line 5 (kel'thuzad)
+Speak(jaina, 70258, 5.877) -- VO Line 5 (kel'thuzad)
 SendTrigger("Camera - Kelthuzad Cam")
 Wait(1)
 SendTrigger("kelthuzad - cross")
-Wait(7)
-Wait(.5)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69452) -- VO Line 5 (Kael'thas)
+Speak(jaina, 69452, 4.79) -- VO Line 5 (Kael'thas)
 SendTrigger("Camera - Kaelthas Cam")
-Wait(7)
-Wait(.5)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
 SendTrigger("Camera - Jaina Close Up 1")
-jaina:BroadcastTextStereo(BroadcastType.Say, 69454) -- VO Line 6 (Right thing to do)
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-Wait(.5)
+Speak(jaina, 69454, 3.107) -- VO Line 6 (Right thing to do)
+WaitSpeech()
 
 -- Emerald : la reaction d Anduin, deplacee ici
-PlayOneShotSplitBodyAnim( anduin, TALK_SUBDUED )
-anduin:BroadcastTextStereo(BroadcastType.Say, 69450) -- VO Line 3 (Jaina!)
-Wait(1)
+Speak(anduin, 69450, 0.698) -- VO Line 3 (Jaina!)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69453) -- VO Line 7 (Follow me)
-Wait(2)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(2)
-Wait(.5)
+Speak(jaina, 69453, 4.793) -- VO Line 7
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
 SendTrigger("Camera - Get Along")
-jaina:BroadcastTextStereo(BroadcastType.Say, 69455) -- VO Line 8 (Sunreavers)
-Wait(7)
-Wait(.5)
+Speak(jaina, 69455, 4.446) -- VO Line 8 (Sunreavers)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
 SendTrigger("Camera - Wide")
-jaina:BroadcastTextStereo(BroadcastType.Say, 69456) -- VO Line 9 (hope for the world)
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-Wait(.5)
+Speak(jaina, 69456, 4.136) -- VO Line 9 (hope for the world)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
 SendTrigger("Camera - Wide2")
-jaina:BroadcastTextStereo(BroadcastType.Say, 69457) -- VO Line 10 (beacon of light)
-Wait(6)
-Wait(.5)
+Speak(jaina, 69457, 2.717) -- VO Line 10 (beacon of light)
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69458) -- VO Line 11 (More hope for the world)
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(3)
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-Wait(2)
-Wait(.5)
+Speak(jaina, 69458, 4.447) -- VO Line 11 (More hope for the world)
+WaitSpeech()
 Wait(1)
 
-PlayOneShotSplitBodyAnim( anduin, TALK_SUBDUED )
 SendTrigger("Camera - Anduin Close Up 1")
-anduin:BroadcastTextStereo(BroadcastType.Say, 69462) -- VO Line 14 (Follow me)
-Wait(4)
-Wait(.5)
+Speak(anduin, 69462, 2.357) -- VO Line 14
+WaitSpeech()
 
-PlayOneShotSplitBodyAnim( jaina, TALK_SUBDUED )
-jaina:BroadcastTextStereo(BroadcastType.Say, 69461) -- VO Line 15 (Follow me)
-Wait(3)
+Speak(jaina, 69461, 0.995, ANIM(EMOTE_ONESHOT_BOW)) -- VO Line 15 (Merci, Anduin) : Jaina s incline
+WaitSpeech()
 SendTrigger("wrap up")
 Wait(5)
 scene:TriggerServerEvent("Done")       -- Emerald : le serveur remet les vrais Jaina et Anduin

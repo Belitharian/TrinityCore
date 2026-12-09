@@ -11,7 +11,7 @@
  *   - npc_tari_cogg          : mage arcanique, Evocation defensive a 20% PV
  *   - npc_pained             : garde du corps de Jaina, purement scripte
  *   - npc_kalecgos_theramore : Kalecgos sous forme humanoide (mage de givre)
- *   - npc_ziradormi_theramore: PNJ de teleport hors scenario
+ *   - npc_ziradormi_theramore: inscrit le joueur a la file LFG du scenario
  *   - npc_kalecgos_dragon    : Kalecgos dragon survolant la ville en combat
  *
  * Les AIs ne pilotent JAMAIS le scenario : elles remontent des evenements a
@@ -28,6 +28,7 @@
 #include "GameObject.h"
 #include "InstanceScript.h"
 #include "KillRewarder.h"
+#include "LFGMgr.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
 #include "ScriptMgr.h"
@@ -1130,9 +1131,13 @@ struct npc_kalecgos_theramore : public CustomAI
 // =========================================================================
 // npc_ziradormi_theramore - Ziradormi (PNJ utilitaire)
 // =========================================================================
-// Hors scenario : simple gossip qui renvoie le joueur au point de depart de
-// l'instance. Enregistre avec RegisterCreatureAI (et non RegisterTheramoreAI)
-// pour rester utilisable en dehors de l'InstanceScript.
+// Hors scenario, a Theramore (map 1) : le gossip inscrit le joueur a la file
+// LFG du scenario (LFGDungeons 5000, solo : 1 DPS). La proposition « Votre
+// groupe est pret » le teleporte au point de lfg_dungeon_template ; quitter
+// le groupe d'instance le ramene ici et dissout le groupe, la prochaine
+// inscription repart donc d'une instance neuve.
+// Enregistre avec RegisterCreatureAI (et non RegisterTheramoreAI) pour
+// rester utilisable en dehors de l'InstanceScript.
 struct npc_ziradormi_theramore : public CustomAI
 {
 	enum Misc
@@ -1140,8 +1145,8 @@ struct npc_ziradormi_theramore : public CustomAI
 		GOSSIP_MENU_DEFAULT = 65007,
 	};
 
-	// Destination du teleport : entree de l'instance (map 5000).
-	static constexpr uint32 THERAMORE_MAP_ID = 5000;
+	// Entree LFGDungeons du scenario (voir 2026_12_08_01_hotfixes_theramore_lfg.sql).
+	static constexpr uint32 LFG_DUNGEON_THERAMORE = 5000;
 
 	npc_ziradormi_theramore(Creature* creature) : CustomAI(creature)
 	{
@@ -1161,8 +1166,14 @@ struct npc_ziradormi_theramore : public CustomAI
 		switch (gossipListId)
 		{
 			case 0:
-				player->TeleportTo(THERAMORE_MAP_ID, -3676.36f, -4386.73f, 10.40f, 3.870f, TELE_REVIVE_AT_TELEPORT);
+			{
+				// Le role est force a DPS, seul role demande par l'entree.
+				// En cas de refus (deserteur, groupe, file BG...), JoinLfg
+				// envoie lui-meme l'erreur au client.
+				lfg::LfgDungeonSet dungeons = { LFG_DUNGEON_THERAMORE };
+				sLFGMgr->JoinLfg(player, lfg::PLAYER_ROLE_DAMAGE, dungeons);
 				break;
+			}
 		}
 
 		CloseGossipMenuFor(player);

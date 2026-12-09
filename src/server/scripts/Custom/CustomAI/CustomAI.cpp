@@ -3,6 +3,7 @@
 #include "Containers.h"
 #include "GridNotifiers.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
 #include "SpellAuras.h"
 #include "SpellMgr.h"
 
@@ -799,7 +800,9 @@ void CustomAI::ScheduleEncircleCheck()
 		if (!handled)
 			PanicFlee();
 
-		scheduler.Schedule(cooldown, TeleportSettle, [this](TaskContext /*ctx*/)
+		// Groupe dedie : NotifyTeleported annule TeleportSettle, ce qui laissait
+		// encircleReactOnCooldown bloque a true apres un Blink pendant le cooldown.
+		scheduler.Schedule(cooldown, EncircleCooldown, [this](TaskContext /*ctx*/)
 		{
 			encircleReactOnCooldown = false;
 		});
@@ -823,20 +826,36 @@ void CustomAI::NotifyTeleported(Milliseconds settleDuration)
 	if (type != AI_Type::Distance && type != AI_Type::Hybrid)
 		return;
 
-	// Le teleport s'execute via un MoveJump :
-	// on attend l'atterrissage avant de mesurer la distance reelle, sinon on
-	// ecraserait le saut en cours par un MoveChase.
-	scheduler.Schedule(500ms, TeleportSettle, [this, settleDuration](TaskContext /*context*/)
+	// Re-ancre le chase sur la distance courante : tant qu'on est plus
+	// loin que GetDistance(), MoveChase ne tirera plus l'unite vers la
+	// cible. On garde quand meme GetDistance() comme plancher.
+	// MoveChase remplace aussi, sans MovementInform, le generateur actif de
+	// meme priorite (MovePoint du circle-kite, MoveBackward du recul, MoveJump
+	// d'un hop) : sans ca, desactive par le teleport, il repartirait a sa
+	// prochaine mise a jour vers son ancienne destination, pres du point de depart.
+	auto reanchorChase = [this]()
 	{
 		Unit* victim = me->GetVictim();
 		if (!victim)
 			return;
 
-		// Re-ancre le chase sur la distance courante : tant qu'on est plus
-		// loin que GetDistance(), MoveChase ne tirera plus l'unite vers la
-		// cible. On garde quand meme GetDistance() comme plancher.
+		ExitBackped(victim);
 		float keepDist = std::max(GetDistance(), me->GetExactDist2d(victim));
 		me->GetMotionMaster()->MoveChase(victim, keepDist);
+	};
+
+	// Teleport instantane (SPELL_EFFECT_TELEPORT_UNITS, Blink) : il a deja eu
+	// lieu et a coupe le spline. On re-ancre tout de suite, avant que le
+	// generateur interrompu ne reparte vers l'ancienne position.
+	if (me->movespline->Finalized())
+		reanchorChase();
+
+	// Teleport par saut (Disengage, leap) ou a impact differe : on attend
+	// l'atterrissage avant de mesurer la distance reelle, sinon on ecraserait
+	// le saut en cours par un MoveChase.
+	scheduler.Schedule(500ms, TeleportSettle, [this, settleDuration, reanchorChase](TaskContext /*context*/)
+	{
+		reanchorChase();
 
 		// Restaure la distance de poursuite par defaut a la fin de la fenetre.
 		scheduler.Schedule(settleDuration, TeleportSettle, [this](TaskContext /*ctx*/)

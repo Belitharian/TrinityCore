@@ -1,8 +1,11 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
+#include "DBCEnums.h"
 #include "InstanceScript.h"
 #include "KillRewarder.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
+#include "ObjectAccessor.h"
 #include "Object.h"
 #include "GameObjectAI.h"
 #include "PassiveAI.h"
@@ -10,6 +13,7 @@
 #include "SpellAuraEffects.h"
 #include "CustomAI.h"
 #include "dalaran_purge.h"
+#include <array>
 
 enum Atonement
 {
@@ -286,8 +290,8 @@ struct npc_jaina_dalaran_patrol : public CustomAI
    static constexpr uint32 BLIZZARD_COUNT   = 2;
 
 	npc_jaina_dalaran_patrol(Creature* creature) : CustomAI(creature),
-		playerGUID(ObjectGuid::Empty), originalSpeedRate(creature->GetSpeedRate(MOVE_WALK)),
-        instance(creature->GetInstanceScript())
+		instance(creature->GetInstanceScript()), playerGUID(ObjectGuid::Empty),
+		originalSpeedRate(creature->GetSpeedRate(MOVE_WALK))
 	{
         SetCanRandomMovement(false);
     }
@@ -1695,6 +1699,96 @@ struct npc_sunreaver_pyromancer : public npc_sunreaver_unit
 	}
 };
 
+// Arcaniste saccage-soleil : renfort de Savor (portail de Dalaran). Mage Arcanes simple, avec l Orbe
+// arcanique de l arcaniste de Theramore (at_arcane_orb).
+struct npc_sunreaver_arcanist : public npc_sunreaver_unit
+{
+	npc_sunreaver_arcanist(Creature* creature) : npc_sunreaver_unit(creature), arcaneCharges(0)
+	{
+	}
+
+	enum Spells
+	{
+		SPELL_ARCANE_MISSILES       = 5143,
+		SPELL_ARCANE_BARRAGE        = 44425,
+		SPELL_MAGE_ARMOR            = 183079,
+		SPELL_ARCANE_BLAST          = 291336,
+		SPELL_ARCANE_ORB            = 440458
+	};
+
+	static constexpr uint32 ARCANE_CHARGES_MAX = 4;
+
+	uint32 arcaneCharges;
+
+	void Reset() override
+	{
+		npc_sunreaver_unit::Reset();
+
+		arcaneCharges = 0;
+
+		scheduler.Schedule(1ms, [this](TaskContext mage_armor)
+		{
+			if (!me->HasAura(SPELL_MAGE_ARMOR))
+				DoCastSelf(SPELL_MAGE_ARMOR);
+			mage_armor.Repeat(5s);
+		});
+	}
+
+	void OnBackpedStart(Unit* victim) override
+	{
+		DoCast(victim, SPELL_ARCANE_BARRAGE, CastSpellExtraArgs(TRIGGERED_IGNORE_GCD));
+	}
+
+	void OnSpellCast(SpellInfo const* spell) override
+	{
+		switch (spell->Id)
+		{
+			case SPELL_ARCANE_BLAST:
+				arcaneCharges = std::min(ARCANE_CHARGES_MAX, arcaneCharges + 1);
+				break;
+			case SPELL_ARCANE_BARRAGE:
+				arcaneCharges = 0;
+				break;
+			default:
+				break;
+		}
+	}
+
+	void JustEngagedWith(Unit* who) override
+	{
+		DoCast(who, SPELL_ARCANE_BLAST);
+
+		scheduler
+			.Schedule(2s, [this](TaskContext arcane_blast)
+			{
+				if (arcaneCharges >= ARCANE_CHARGES_MAX)
+					DoCastVictim(SPELL_ARCANE_BARRAGE);
+				else
+					DoCastVictim(SPELL_ARCANE_BLAST);
+				arcane_blast.Repeat(2s);
+			})
+			.Schedule(6s, 10s, [this](TaskContext arcane_missiles)
+			{
+				if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0))
+				{
+					CastStop();
+					DoCast(target, SPELL_ARCANE_MISSILES);
+				}
+				arcane_missiles.Repeat(12s, 18s);
+			})
+			.Schedule(4s, 8s, [this](TaskContext arcane_orb)
+			{
+				if (Unit* victim = me->GetVictim())
+				{
+					CastStop();
+					me->SetFacingToObject(victim);
+					DoCastSelf(SPELL_ARCANE_ORB);
+				}
+				arcane_orb.Repeat(15s, 25s);
+			});
+	}
+};
+
 struct npc_sunreaver_aegis : public npc_sunreaver_unit
 {
 	npc_sunreaver_aegis(Creature* creature) : npc_sunreaver_unit(creature, AI_Type::Melee), healthLow(false)
@@ -2053,27 +2147,23 @@ struct npc_magister_brasael : public CustomAI
 
 	enum Constants : uint32
 	{
-		BAGS_COUNT            = 50,     // Sacs portés à l'engagement
-		REDUCTION_PER_BAG     = 1,      // % de dégâts absorbés par sac porté
-		MAX_REDUCTION_PCT     = 50,     // Plafond de la réduction de dégâts
-		BAGS_PER_COMBUSTION   = 5,      // Sacs jetés dans les flammes à chaque Combustion
-		COMBUSTION_MS_PER_BAG = 1000,   // Prolongation de Combustion par sac brûlé
-		CAUTERIZE_HEALTH_PCT  = 25,     // Seuil de vie qui déclenche Cautérisation
+		CAUTERIZE_HEALTH_PCT  = 25,     // Seuil de vie qui déclenche Cautérisation (une fois par combat)
 		CAUTERIZE_BURN_PCT    = 8,      // % de vie max perdus au lancement de Cautérisation
-		CAUTERIZE_HEAL_MIN    = 1,      // % de vie max par seconde sans plus aucun sac
-		CAUTERIZE_HEAL_MAX    = 10,     // % de vie max par seconde avec tous ses sacs
+		CAUTERIZE_HEAL_PCT    = 5,      // % de vie max rendus par seconde
 	};
 
 	enum Spells : uint32
 	{
 		SPELL_DRAGON_BREATH   = 31661,
 		SPELL_COUNTERSPELL    = 2139,
-		SPELL_SURVIVOR_BAG    = 138208,
 		SPELL_CAUTERIZE       = 175620,
-		SPELL_PYROBLAST       = 255998,
+		SPELL_PYROBLAST       = 11366,    // Instantané sous Chaleur continue (spell_mage_hot_streak_ignite_marker)
+		SPELL_HEATING_UP      = 48107,
+		SPELL_HOT_STREAK      = 48108,
+		SPELL_FIRE_BLAST      = 108853,   // 2 charges avec le passif 231567, toujours critique
 		SPELL_PHOENIX_FLAMES  = 257541,
 		SPELL_FIREBALL        = 283953,
-		SPELL_COMBUSTION      = 413004,
+		SPELL_COMBUSTION      = 413004,   // Invoque le Phénix arcanique (talent 448658)
 		SPELL_FIRESTRIKE      = 1254301,
 	};
 
@@ -2085,11 +2175,17 @@ struct npc_magister_brasael : public CustomAI
 	// Chance de critique des sorts hors Combustion (Combustion la porte à 100 %).
 	static constexpr float BASE_SPELL_CRIT = 30.f;
 
+	// Intervalle de vérification de Réchauffement / Chaleur continue, y compris en
+	// pleine incantation (le scheduler de CustomAI est suspendu pendant un cast).
+	static constexpr uint32 FIRE_WEAVE_INTERVAL_MS = 250;
+
 	// -------------------------------------------------------------------------
 	// Membres
 	// -------------------------------------------------------------------------
 
 	Position barrierPoint01;
+	uint32 fireWeaveTimer = 0;
+	bool cauterized = false;
 
 	// -------------------------------------------------------------------------
 	// Constructeur
@@ -2104,12 +2200,12 @@ struct npc_magister_brasael : public CustomAI
 	// Méthodes publiques
 	// -------------------------------------------------------------------------
 
-	// Recharge Brasael de tous ses sacs et remet sa chance de critique de base.
+	// Remet sa chance de critique de base et sa Cautérisation.
 	void Reset() override
 	{
 		CustomAI::Reset();
 
-		me->SetAuraStack(SPELL_SURVIVOR_BAG, me, BAGS_COUNT);
+		cauterized = false;
 		me->SetBaseSpellCritChance(BASE_SPELL_CRIT);
 	}
 
@@ -2163,33 +2259,15 @@ struct npc_magister_brasael : public CustomAI
 		});
 	}
 
-	// Combustion : au moment où l'aura s'applique, Brasael jette BAGS_PER_COMBUSTION
-	// sacs dans les flammes. Chaque sac brûlé prolonge Combustion de
-	// COMBUSTION_MS_PER_BAG, mais rogne d'autant sa protection et sa Cautérisation.
-	//
-	// Le « +100 % de critique » du sort est un spellmod de la famille Mage que le
+	// Combustion : le « +100 % de critique » du sort est un spellmod de la famille Mage que le
 	// core n'applique qu'aux joueurs (Unit::SpellCritChanceDone passe par
 	// GetSpellModOwner()), et qui ne couvrirait de toute façon pas les sorts PNJ
 	// sans famille de classe (Boule de feu, Pyroblast, Frappe de feu). On force
 	// donc la chance de critique de base le temps de l'aura.
 	void OnAuraApplied(AuraApplication const* aurApp) override
 	{
-		Aura* combustion = aurApp->GetBase();
-		if (combustion->GetId() != SPELL_COMBUSTION)
-			return;
-
-		me->SetBaseSpellCritChance(100.f);
-
-		Aura* bags = me->GetAura(SPELL_SURVIVOR_BAG);
-		if (!bags)
-			return;
-
-		int32 const burned = std::min<int32>(bags->GetStackAmount(), BAGS_PER_COMBUSTION);
-		bags->ModStackAmount(-burned);   // retire l'aura si c'étaient les derniers sacs
-
-		int32 const bonus = burned * COMBUSTION_MS_PER_BAG;
-		combustion->SetMaxDuration(combustion->GetMaxDuration() + bonus);
-		combustion->SetDuration(combustion->GetDuration() + bonus);
+		if (aurApp->GetBase()->GetId() == SPELL_COMBUSTION)
+			me->SetBaseSpellCritChance(100.f);
 	}
 
 	// Fin de Combustion : retour à la chance de critique de base.
@@ -2199,12 +2277,7 @@ struct npc_magister_brasael : public CustomAI
 			me->SetBaseSpellCritChance(BASE_SPELL_CRIT);
 	}
 
-	// Les sacs de survivant sont la ressource du combat :
-	//   - chaque sac absorbe REDUCTION_PER_BAG % des dégâts reçus ;
-	//   - chaque Combustion en brûle BAGS_PER_COMBUSTION (voir OnAuraApplied) ;
-	//   - sous CAUTERIZE_HEALTH_PCT % de vie, Brasael brûle ce qu'il lui reste
-	//     de sacs pour se cautériser (voir Cauterize).
-	// Les dégâts ne détruisent aucun sac : seul Brasael les consomme.
+	// Sous CAUTERIZE_HEALTH_PCT % de vie, Brasael se cautérise (une fois par combat).
 	void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* spellInfo) override
 	{
 		// La brûlure de Cautérisation ne peut pas l'achever
@@ -2214,20 +2287,14 @@ struct npc_magister_brasael : public CustomAI
 			return;
 		}
 
-		Aura* bags = me->GetAura(SPELL_SURVIVOR_BAG);
-		if (!bags)
-			return;
-
-		uint32 const stack = bags->GetStackAmount();
-		damage -= CalculatePct(damage, std::min<uint32>(stack * REDUCTION_PER_BAG, MAX_REDUCTION_PCT));
-
-		if (me->HealthBelowPctDamaged(CAUTERIZE_HEALTH_PCT, damage))
-			Cauterize(stack, damage);
+		if (!cauterized && me->HealthBelowPctDamaged(CAUTERIZE_HEALTH_PCT, damage))
+			Cauterize(damage);
 	}
 
 	// Rotation de combat. Combustion revient régulièrement : c'est la fenêtre où
-	// Brasael brûle ses sacs et ne fait plus qu'enchaîner des Pyroblasts, tous
-	// critiques.
+	// Brasael invoque son Phénix arcanique et, tous ses sorts
+	// devenant critiques, enchaîne Boule de feu → Trait de feu → Explosion
+	// pyrotechnique instantanée (voir WeaveFireSpells).
 	void JustEngagedWith(Unit* /*who*/) override
 	{
 		DoCastSelf(SPELL_COMBUSTION);
@@ -2240,13 +2307,6 @@ struct npc_magister_brasael : public CustomAI
 			})
 			.Schedule(1s, [this](TaskContext fireball)
 			{
-				if (InCombustion())
-				{
-					DoCastVictim(SPELL_PYROBLAST);
-					fireball.Repeat(4s);
-					return;
-				}
-
 				DoCastVictim(SPELL_FIREBALL);
 				fireball.Repeat(2500ms);
 			})
@@ -2306,37 +2366,63 @@ struct npc_magister_brasael : public CustomAI
 		return who->IsAlive() && me->IsValidAttackTarget(who) && ScriptedAI::CanAIAttack(who);
 	}
 
+	void UpdateAI(uint32 diff) override
+	{
+		CustomAI::UpdateAI(diff);
+
+		if (fireWeaveTimer > diff)
+		{
+			fireWeaveTimer -= diff;
+			return;
+		}
+
+		fireWeaveTimer = FIRE_WEAVE_INTERVAL_MS;
+		WeaveFireSpells();
+	}
+
 private:
 	bool InCombustion() const { return me->HasAura(SPELL_COMBUSTION); }
 
-	// Soin par seconde de Cautérisation, interpolé sur les sacs restants et borné
-	// à CAUTERIZE_HEAL_MAX : passer le nombre de sacs brut au sort (5 % par point)
-	// rendrait Brasael intuable tant qu'il en porte encore une trentaine.
-	int32 CauterizeHealPct(uint32 stack) const
+	// Bonne série, comme un mage Feu, sans attendre la fin de l'incantation en cours :
+	//   - Chaleur continue : Explosion pyrotechnique instantanée ;
+	//   - Réchauffement : Trait de feu (toujours critique) pour passer en Chaleur continue.
+	// Lancés hors scheduler car celui de CustomAI est suspendu pendant un cast, et avec
+	// TRIGGERED_IGNORE_CAST_IN_PROGRESS seul : instantanés, ils ne coupent pas la Boule de
+	// feu en cours, et restent des sorts « non déclenchés » qui font proc Bonne série et
+	// Sphères de feu-sorcier. Trait de feu consomme ses charges (sans charge, le cast échoue).
+	void WeaveFireSpells()
 	{
-		uint32 const bags = std::min<uint32>(stack, BAGS_COUNT);
-		return int32(CAUTERIZE_HEAL_MIN + (CAUTERIZE_HEAL_MAX - CAUTERIZE_HEAL_MIN) * bags / BAGS_COUNT);
+		if (!me->IsEngaged() || me->HasBreakableByDamageCrowdControlAura() || me->HasAuraType(SPELL_AURA_MOD_FEAR_2))
+			return;
+
+		Unit* victim = me->GetVictim();
+		if (!victim || !victim->IsAlive())
+			return;
+
+		CastSpellExtraArgs const args(TRIGGERED_IGNORE_CAST_IN_PROGRESS);
+
+		if (me->HasAura(SPELL_HOT_STREAK))
+			DoCast(victim, SPELL_PYROBLAST, args);
+		else if (me->HasAura(SPELL_HEATING_UP))
+			DoCast(victim, SPELL_FIRE_BLAST, args);
 	}
 
-	// Cautérisation : Brasael brûle tous ses sacs restants pour se soigner.
-	// Le sort lui coûte CAUTERIZE_BURN_PCT % de sa vie max d'un coup, puis lui
-	// rend un pourcentage de vie max par seconde proportionnel aux sacs qui lui
-	// restent : plus le joueur en a détruit avant ce seuil, plus le soin est
-	// maigre. Comme pour un mage, le coup qui déclenche la Cautérisation ne peut
-	// pas être fatal.
-	void Cauterize(uint32 stack, uint32& damage)
+	// Cautérisation : le sort coûte CAUTERIZE_BURN_PCT % de sa vie max d'un coup, puis
+	// lui rend CAUTERIZE_HEAL_PCT % de vie max par seconde. Comme pour un mage, le coup
+	// qui la déclenche ne peut pas être fatal.
+	void Cauterize(uint32& damage)
 	{
 		damage = std::min<uint32>(damage, std::max<uint32>(me->GetHealth(), 1) - 1);
 
-		// Retirés avant le cast : la brûlure de Cautérisation repasse par DamageTaken
-		me->RemoveAurasDueToSpell(SPELL_SURVIVOR_BAG);
+		// Posé avant le cast : la brûlure de Cautérisation repasse par DamageTaken
+		cauterized = true;
 
 		CastStop();
 
 		CastSpellExtraArgs args;
 		args.SetOriginalCaster(me->GetGUID());
 		args.AddSpellMod(SPELLVALUE_BASE_POINT0, CAUTERIZE_BURN_PCT);
-		args.AddSpellMod(SPELLVALUE_BASE_POINT1, CauterizeHealPct(stack));
+		args.AddSpellMod(SPELLVALUE_BASE_POINT1, CAUTERIZE_HEAL_PCT);
 		DoCast(me, SPELL_CAUTERIZE, args);
 	}
 };
@@ -2349,7 +2435,6 @@ struct npc_magister_surdiel : public CustomAI
 
 	enum Constants : uint32
 	{
-		ELEMENTAL_COUNT      = 2,
 		TELEPORT_COUNT       = 2,
 		HEALTH_PERCENT_COUNT = 3,
 		FIRE_BOMB_COUNT      = 8,
@@ -2368,13 +2453,11 @@ struct npc_magister_surdiel : public CustomAI
 
 	enum Misc : uint32
 	{
-		SPELL_FIRE_DISSOLVE_IN    = 233300,
 		SPELL_FIRE_BOMB_SCREEN    = 1239503,
 		SPELL_TELEPORT_VISUAL     = 389213,
 
 		NPC_ROMMATH_PORTAL        = 68636,
 		NPC_TEMP_MAGISTER_ROMMATH = 68586,
-		NPC_FIRE_ELEMENTAL        = 500024,
 
 		SAY_INTRO_ROMMATH_01      = 0,
 		SAY_BOMBS_ALERT           = 5,
@@ -2397,12 +2480,6 @@ struct npc_magister_surdiel : public CustomAI
 		95.f, 65.f, 35.f
 	} };
 
-	static constexpr std::array<Position, ELEMENTAL_COUNT> elementalPoints =
-	{ {
-		{ -1005.18f, 4522.26f, 739.49f, 5.55f },
-		{ -1011.13f, 4508.41f, 739.49f, 6.17f }
-	} };
-
 	static constexpr std::array<Position, TELEPORT_COUNT> teleportPoints =
 	{ {
 		{ -1013.45f, 4503.02f, 739.49f, 1.18f },
@@ -2414,7 +2491,6 @@ struct npc_magister_surdiel : public CustomAI
 	// -------------------------------------------------------------------------
 
 	InstanceScript* instance = nullptr;
-	SummonList elementals;
 	SpellInfo const* fireballInfo = nullptr;
 
 	Position barrierPoint01;
@@ -2423,7 +2499,6 @@ struct npc_magister_surdiel : public CustomAI
 	uint32 healthPercentIndex = 0;
 
 	bool combatFinal = false;
-	bool canSummon = false;
 
 	// -------------------------------------------------------------------------
 	// Constructeur
@@ -2432,12 +2507,10 @@ struct npc_magister_surdiel : public CustomAI
 	npc_magister_surdiel(Creature* creature)
 		: CustomAI(creature, true, AI_Type::Stay),
 		instance(me->GetInstanceScript()),
-		elementals(creature),
 		fireballInfo(nullptr),
 		rommathGUID(ObjectGuid::Empty),
 		healthPercentIndex(0),
-		combatFinal(false),
-		canSummon(false)
+		combatFinal(false)
 	{
 		SetCanRandomMovement(false);
 	}
@@ -2466,7 +2539,6 @@ struct npc_magister_surdiel : public CustomAI
 
 		healthPercentIndex = 0;
 		combatFinal = false;
-		canSummon = false;
 
 		ScriptedAI::Reset();
 	}
@@ -2483,31 +2555,7 @@ struct npc_magister_surdiel : public CustomAI
 		}
 	}
 
-	// Enregistre les élémentaires invoqués dans la SummonList dédiée.
-	void JustSummoned(Creature* summon) override
-	{
-		if (summon->GetEntry() != NPC_FIRE_ELEMENTAL)
-		{
-			CustomAI::JustSummoned(summon);
-			return;
-		}
-
-		elementals.Summon(summon);
-	}
-
-	// Despawn immédiat des élémentaires à leur mort.
-	void SummonedCreatureDies(Creature* summon, Unit* killer) override
-	{
-		if (summon->GetEntry() == NPC_FIRE_ELEMENTAL)
-		{
-			summon->DespawnOrUnsummon();
-			elementals.Despawn(summon);
-		}
-
-		CustomAI::SummonedCreatureDies(summon, killer);
-	}
-
-	// Nettoie les area triggers et réinvoque les élémentaires si besoin.
+	// Nettoie les area triggers et les mécaniques en cours.
 	void EnterEvadeMode(EvadeReason why) override
 	{
 		me->RemoveAllAreaTriggers();
@@ -2515,14 +2563,7 @@ struct npc_magister_surdiel : public CustomAI
 		scheduler.CancelGroup(GROUP_COMBAT);
 		scheduler.CancelGroup(GROUP_BOMBS);
 
-		elementals.DespawnAll();
-
 		ScriptedAI::EnterEvadeMode(why);
-
-		if (canSummon && !combatFinal)
-		{
-			SummonElementals();
-		}
 	}
 
 	// Gère la transition de dispell de barrière initiée par l'extérieur.
@@ -2555,7 +2596,7 @@ struct npc_magister_surdiel : public CustomAI
 		zuros->AI()->DoAction(ACTION_DISPELL_BARRIER);
 	}
 
-	// Gère les points de mouvement nommés pour l'outro et l'activation des élémentaires.
+	// Gère les points de mouvement nommés pour l'outro.
 	void MovementInform(uint32 /*type*/, uint32 id) override
 	{
 		if (GetPhase() >= DLPPhases::TheEscape)
@@ -2606,13 +2647,6 @@ struct npc_magister_surdiel : public CustomAI
 						me->SetFullHealth();
 					});
 				}
-				break;
-			}
-
-			case MOVEMENT_INFO_POINT_02:
-			{
-				canSummon = true;
-				SummonElementals();
 				break;
 			}
 
@@ -2763,21 +2797,6 @@ struct npc_magister_surdiel : public CustomAI
 	}
 
 private:
-	// Invoque les élémentaires aux positions définies dans elementalPoints.
-	void SummonElementals()
-	{
-		for (const Position& pos : elementalPoints)
-		{
-			Creature* elemental = me->SummonCreature(NPC_FIRE_ELEMENTAL, pos);
-			if (elemental)
-			{
-				elemental->CastSpell(elemental, SPELL_FIRE_DISSOLVE_IN, true);
-				elemental->SetOwnerGUID(me->GetGUID());
-				elemental->SetHomePosition(pos);
-			}
-		}
-	}
-
 	// Déclenche la mécanique des bombes de feu avec téléportation aléatoire.
 	// La threat list est itérée une seule fois : effet d'écran + collecte des GUIDs,
 	// puis explosion sur la liste figée pour éviter toute invalidation d'itérateur.
@@ -2812,6 +2831,9 @@ private:
 				uint32 const index = urand(0u, static_cast<uint32>(TELEPORT_COUNT - 1u));
 				Position const& dest = teleportPoints[index];
 				me->CastSpell(dest, SPELL_TELEPORT_VISUAL, true);
+
+				// Les orbes de la salve precedente disparaissent avant la nouvelle
+				me->RemoveAreaTrigger(SPELL_FIRE_BOMB);
 
 				CastSpellExtraArgs const args(TRIGGERED_FULL_MASK | TRIGGERED_CAST_DIRECTLY | TRIGGERED_IGNORE_GCD);
 				uint32 const gap = urand(0u, static_cast<uint32>(FIRE_BOMB_COUNT - 1u));
@@ -2849,23 +2871,22 @@ private:
 struct npc_high_arcanist_savor : public CustomAI
 {
 	static constexpr uint32 SAVOR_MAX_WAVES = 4;
-	static constexpr int32 PLAYER_MAX_ALT_POWER = 2;
-	static constexpr uint8 SAVOR_SPAWN_COUNT = 2;
-	static constexpr Milliseconds REWIND_DURATION = 4s;
+	static constexpr float PORTAL_SEARCH_RANGE = 40.0f;
+	static constexpr float ALLY_DESTINATION_RADIUS = 3.2f;
+	static constexpr float PREPARE_CLEAR_RADIUS = 25.0f;
 
-	// Phase Time : chaque rewind accelere l alternance des vitesses et la pluie arcanique
+	// Phase Time : alternance des vitesses jusqu a 30 % de vie, puis phase Portal
 	static constexpr Milliseconds SPEED_INTERVAL = 15s;
-	static constexpr Milliseconds SPEED_INTERVAL_STEP = 3s;
 	static constexpr Milliseconds ARCANE_RAIN_INTERVAL = 3s;
-	static constexpr Milliseconds ARCANE_RAIN_INTERVAL_STEP = 750ms;
 	static constexpr Milliseconds DEFLECTION_DELAY = 2s;
+	static constexpr uint32 PORTAL_PHASE_HEALTH_PCT = 30;
 
 	// Phase Portal : les vagues arrivent a intervalle fixe, ou des que la precedente est tombee
 	static constexpr Milliseconds PORTAL_WAVE_INTERVAL = 20s;
 
 	npc_high_arcanist_savor(Creature* creature) : CustomAI(creature, AI_Type::Stay), phase(Phases::None),
-		clones(creature), sunreaversPortal(nullptr), arcaneBarrier(ObjectGuid::Empty), lastSpeed(SPELL_SPEED_SLOW),
-		speedCycle(0), timeCount(0), sunreaversCount(0), sunreaversSpawned(0), wavesCount(0), rewinding(false)
+		arcaneBarrier(ObjectGuid::Empty), lastSpeed(SPELL_SPEED_SLOW),
+		speedCycle(0), sunreaversCount(0), sunreaversSpawned(0), wavesCount(0)
 	{
 		instance = me->GetInstanceScript();
 		SetCanRandomMovement(false);
@@ -2873,19 +2894,10 @@ struct npc_high_arcanist_savor : public CustomAI
 
 	enum Spells
 	{
-		// Player Clones
-		SPELL_ETERNAL_SILENCE       = 158061,
-		SPELL_TRANSPARENCY_50       = 44816,
-		SPELL_CLONE_ME              = 45204,
-		SPELL_REWIND_TIME           = 101590,
-		SPELL_FROZEN_IN_TIME        = 195289,
-		SPELL_EVOCATION             = 243070,
-
 		// Time
 		SPELL_SPEED_SLOW            = 207011,
 		SPELL_SPEED_NORMAL          = 207012,
 		SPELL_SPEED_FAST            = 207013,
-		SPELL_ALT_POWER_BAR         = 102668,
 		SPELL_ARCANE_RAIN           = 303880,   // Vitesse elevee : missiles a esquiver
 		SPELL_DEFLECTION_FRONT_BACK = 1290802,  // Vitesse reduite : absorbe les degats de face et de dos
 		SPELL_DEFLECTION_SIDES      = 1290806,  // Vitesse reduite : absorbe les degats de cote
@@ -2893,18 +2905,21 @@ struct npc_high_arcanist_savor : public CustomAI
 		// Portal
 		SPELL_ARCANE_FX             = 200065,
 		SPELL_ARCANE_BARRIER        = 385965,
+		SPELL_NO_HEALING            = 1259224,  // Generic - No Healing Passive : -100 % de soins recus
 
 		// Final
-		SPELL_BIG_BANG              = 222761,
-		SPELL_AREA_ZONE_FX          = 230330,
+		SPELL_SELF_DESTRUCT         = 1230302,  // Remplace le Big Bang : 10 s d incantation
 
 		// Savor
 		SPELL_IMMUNE                = 299144,
 		SPELL_LIVING_LEDGERS        = 224745,
 		SPELL_THROW_ARCANE_TOME     = 239101,
 		SPELL_ARCANE_BOLT           = 290007,
-		SPELL_LEVITATE              = 252620,
-		SPELL_DELPHURIC_BEAM        = 423771
+		SPELL_EVOCATION             = 243070,
+		SPELL_TIME_STOP             = 279062,
+		SPELL_LESSER_TIME_WARP      = 1260277,  // Distorsion temporelle inferieure (buff)
+		SPELL_DELPHURIC_BEAM        = 423771,
+		SPELL_ARCANE_ORB            = 440458    // Comme l arcaniste de Theramore (at_arcane_orb)
 	};
 
 	enum Misc
@@ -2914,17 +2929,17 @@ struct npc_high_arcanist_savor : public CustomAI
 		NPC_SUNREAVER_AEGIS         = 68051,
 		NPC_SUNREAVER_SUMMONER      = 68760,
 		NPC_BOOK_OF_ARCANE          = 120646,
-		NPC_PLAYER_CLONE            = 500018,
 		NPC_HORDE_PEON              = 126471,
-
-		// Gobs
-		GOB_PORTAL_TO_SEWERS        = 550003,
+		NPC_SUNREAVER_ARCANIST      = 500050,
+		NPC_ROKNAH_GRUNT            = 64732,
+		NPC_ROKNAH_LOA_SINGER       = 64733,
+		NPC_ROKNAH_HAG              = 64734,
+		NPC_ROKNAH_FELCASTER        = 65507,
 
 		// Talks
 		SAY_SAVOR_SPEED_FAST        = 0,
 		SAY_SAVOR_SPEED_SLOW        = 1,
 		SAY_SAVOR_SPEED_NORMAL      = 2,
-		SAY_SAVOR_REWIND            = 3,
 		SAY_SAVOR_PORTAL_SPAWN      = 4,
 		SAY_SAVOR_AGGRO             = 5,
 		SAY_SAVOR_BIG_BANG          = 6,
@@ -2939,11 +2954,19 @@ struct npc_high_arcanist_savor : public CustomAI
 		Final
 	};
 
+	// Portails de la salle (spawn en base), chacun avec ses renforts
+	enum AllyPortals : uint8
+	{
+		PORTAL_DALARAN,             // Arcanistes et pyromanciens saccage-soleil
+		PORTAL_SILVERMOON,          // Egides saccage-soleil
+		PORTAL_ORGRIMMAR,           // Troupes rok'nah
+		PORTAL_COUNT
+	};
+
 	enum Groups
 	{
 		GROUP_ALWAYS,
 		GROUP_LIVING_LEDGERS,
-		GROUP_TIME,
 		GROUP_SPEED,
 		GROUP_PORTAL
 	};
@@ -2951,18 +2974,14 @@ struct npc_high_arcanist_savor : public CustomAI
 	InstanceScript* instance;
 
 	Phases phase;
-	SummonList clones;
-	GameObject* sunreaversPortal;
+	std::array<ObjectGuid, PORTAL_COUNT> portals;
+	GuidVector arrivingAllies;  // Renforts en route vers Savor, encore intouchables
 	ObjectGuid arcaneBarrier;
 	uint32 lastSpeed;
 	uint32 speedCycle;          // Change a chaque bascule de vitesse : arrete les mecaniques de la vitesse precedente
-	uint32 timeCount;
 	uint32 sunreaversCount;     // Saccage-Soleil tues (toutes vagues)
 	uint32 sunreaversSpawned;   // Saccage-Soleil invoques (toutes vagues)
 	uint32 wavesCount;
-	bool rewinding;
-
-	const Position portalPoint01    = { -851.03f, 4438.99f, 653.60f, 1.62f };
 
 	void Initialize() override
 	{
@@ -2980,19 +2999,68 @@ struct npc_high_arcanist_savor : public CustomAI
 	{
 		CustomAI::EnterEvadeMode(why);
 		DoCastOnPlayers(SPELL_SPEED_NORMAL);
-		ClosePortal(sunreaversPortal);
+	}
+
+	// Apres un wipe, Savor a perdu ses auras : il reprend sa garde s il est deja a combattre
+	void JustReachedHome() override
+	{
+		CustomAI::JustReachedHome();
+
+		if (instance && (DLPPhases)instance->GetData(DATA_SCENARIO_PHASE) == DLPPhases::RemainingSunreavers)
+			PrepareForFight(false);
+	}
+
+	// Respawn (mort ou .respawn) : OnCreatureCreate le rend intouchable ; s il est deja a combattre, il reprend sa garde
+	void JustAppeared() override
+	{
+		CustomAI::JustAppeared();
+
+		if (instance && (DLPPhases)instance->GetData(DATA_SCENARIO_PHASE) == DLPPhases::RemainingSunreavers)
+			PrepareForFight(false);
+	}
+
+	// Savor reste intouchable (OnCreatureCreate de l instance) jusqu a l etape « Les Saccage-Soleil restants » :
+	// ceux qui l entourent se teleportent, il devient attaquable et se protege
+	// (Immune, qui le protege pendant la phase des Grimoires).
+	void PrepareForFight(bool clearAround)
+	{
+		if (!me->IsAlive() || me->IsEngaged())
+			return;
+
+		if (clearAround)
+		{
+			for (uint32 entry : { NPC_SUNREAVER_PYROMANCER, NPC_SUNREAVER_AEGIS, NPC_SUNREAVER_SUMMONER, NPC_HORDE_PEON })
+			{
+				std::list<Creature*> creatures;
+				me->GetCreatureListWithEntryInGrid(creatures, entry, PREPARE_CLEAR_RADIUS);
+				for (Creature* creature : creatures)
+				{
+					if (creature->IsSummon())
+						continue;
+
+					creature->SetImmuneToAll(true);
+					creature->CastSpell(creature, SPELL_TELEPORT_VISUAL_ONLY);
+					creature->DespawnOrUnsummon(1300ms);
+				}
+			}
+		}
+
+		me->RemoveAllAuras();
+		me->SetReactState(REACT_AGGRESSIVE);   // Passif pendant les portails : a remettre apres un wipe ou un respawn
+		me->SetImmuneToAll(false);
+		DoCastSelf(SPELL_IMMUNE, true);
 	}
 
 	void JustDied(Unit* killer) override
 	{
 		CustomAI::JustDied(killer);
 		DoCastOnPlayers(SPELL_SPEED_NORMAL);
-		ClosePortal(sunreaversPortal);
+		ClosePortals();
 
-		DoOnPlayers([this](Player* player)
-		{
-			player->RemoveAura(SPELL_ALT_POWER_BAR);
-		});
+		// Self-Destruct le tue lui-meme (Instakill sur le lanceur) : aucun joueur n a le kill, donc pas de
+		// credit KillCreature. On le donne a la main pour valider « Les Saccage-Soleil restants ».
+		if (instance && (!killer || !killer->GetCharmerOrOwnerPlayerOrPlayerItself()))
+			instance->DoUpdateCriteria(CriteriaType::KillCreature, me->GetEntry(), 1, me);
 	}
 
 	void JustSummoned(Creature* summon) override
@@ -3001,40 +3069,33 @@ struct npc_high_arcanist_savor : public CustomAI
 
 		Unit* target = me->GetVictim();
 
-		switch (summon->GetEntry())
+		if (IsPortalAlly(summon->GetEntry()))
 		{
-			case NPC_SUNREAVER_PYROMANCER:
-			case NPC_SUNREAVER_AEGIS:
-			case NPC_SUNREAVER_SUMMONER:
-				summon->SetMaxHealth(me->CountPctFromMaxHealth(urand(8, 15)));
-				summon->SetFullHealth();
-				// Aucune attaque ici : les renforts restent passifs jusqu'a leur arrivee
-				// (voir npc_sunreaver_unit::MovementInform / MOVEMENT_INFO_POINT_01)
-				break;
-			case NPC_BOOK_OF_ARCANE:
-				if (target) summon->Attack(target, false);
-				break;
+			summon->SetMaxHealth(me->CountPctFromMaxHealth(urand(8, 15)));
+			summon->SetFullHealth();
+			// Aucune attaque ici : les renforts restent passifs jusqu'a leur arrivee (ActivateArrivedAllies)
+			return;
 		}
+
+		if (summon->GetEntry() == NPC_BOOK_OF_ARCANE && target)
+			summon->Attack(target, false);
 	}
 
 	void SummonedCreatureDies(Creature* summon, Unit* killer) override
 	{
 		CustomAI::SummonedCreatureDies(summon, killer);
 
-		switch (summon->GetEntry())
-		{
-			case NPC_SUNREAVER_PYROMANCER:
-			case NPC_SUNREAVER_AEGIS:
-			case NPC_SUNREAVER_SUMMONER:
-				sunreaversCount++;
-				break;
-		}
+		if (IsPortalAlly(summon->GetEntry()))
+			sunreaversCount++;
 	}
 
 	void DoAction(int32 action) override
 	{
 		switch (action)
 		{
+			case ACTION_SAVOR_PREPARE:
+				PrepareForFight(true);
+				break;
 			case ACTION_ARCANE_ORB_DESPAWN:
 			{
 				// Reprise de la phase Time
@@ -3043,7 +3104,7 @@ struct npc_high_arcanist_savor : public CustomAI
 
 				scheduler.CancelGroup(GROUP_LIVING_LEDGERS);
 
-				// Alterne entre vitesse rapide/lente (mis en pause pendant les rewinds), chaque vitesse ayant sa mecanique :
+				// Alterne entre vitesse rapide/lente, chaque vitesse ayant sa mecanique :
 				// rapide = pluie arcanique a esquiver, lente = Deviation arcanique (se placer du bon cote de Savor)
 				scheduler.Schedule(2s, GROUP_SPEED, [this](TaskContext spell_speed)
 				{
@@ -3062,7 +3123,7 @@ struct npc_high_arcanist_savor : public CustomAI
 						ScheduleArcaneRain();
 					}
 
-					spell_speed.Repeat(GetSpeedInterval());
+					spell_speed.Repeat(SPEED_INTERVAL);
 				});
 
 				break;
@@ -3094,6 +3155,8 @@ struct npc_high_arcanist_savor : public CustomAI
 					if (phase == Phases::Final)
 						return;
 
+					ActivateArrivedAllies();
+
 					// Tous les Saccage-Soleil invoques sont tombes
 					if (sunreaversCount >= sunreaversSpawned)
 					{
@@ -3110,22 +3173,19 @@ struct npc_high_arcanist_savor : public CustomAI
 							me->RemoveAurasDueToSpell(SPELL_IMMUNE);
 							me->RemoveAurasDueToSpell(SPELL_ARCANE_FX);
 							me->RemoveAurasDueToSpell(SPELL_PORTAL_CHANNELING_03);
-							me->RemoveAurasDueToSpell(SPELL_LEVITATE);
+							me->RemoveAurasDueToSpell(SPELL_NO_HEALING);
 
 							me->SetReactState(REACT_AGGRESSIVE);
 
-							// Ferme le portail
-							ClosePortal(sunreaversPortal);
+							// Ferme les portails
+							ClosePortals();
 
-							// Active l'effet de zone via la barrière
+							// La barriere tombe
 							if (Creature* barrier = ObjectAccessor::GetCreature(*me, arcaneBarrier))
-							{
 								barrier->RemoveAllAuras();
-								barrier->CastSpell(barrier, SPELL_AREA_ZONE_FX);
-							}
 
 							CastStop();
-							DoCast(SPELL_BIG_BANG);
+							DoCast(SPELL_SELF_DESTRUCT);
 
 							DoCastOnPlayers(SPELL_SPEED_FAST);
 						}
@@ -3152,93 +3212,41 @@ struct npc_high_arcanist_savor : public CustomAI
 		if (phase != Phases::None && phase != Phases::Final && damage >= me->GetHealth())
 			damage = me->GetHealth() - 1;
 
-		// Un rewind est deja en cours : on ignore les coups suivants
-		if (phase != Phases::Time || rewinding)
+		if (phase != Phases::Time)
 			return;
 
-		// Phase: Time
-		if (me->HealthBelowPctDamaged(30, damage))
+		// Phase Time : a 30 % de vie, Savor passe a la phase Portal
+		if (me->HealthBelowPctDamaged(PORTAL_PHASE_HEALTH_PCT, damage))
 		{
-			// Verrouille le declenchement jusqu'au retour des points de vie
-			rewinding = true;
+			phase = Phases::Portal;
 
-			timeCount++;
+			DoCastOnPlayers(SPELL_SPEED_NORMAL);
 
-			// Si 3 déclenchements ou plus, passage à la phase Portal
-			if (timeCount >= 3)
+			scheduler.CancelGroup(GROUP_SPEED);
+			scheduler.CancelGroup(GROUP_ALWAYS);
+			me->InterruptNonMeleeSpells(false);
+
+			summons.DespawnAll();
+			me->SetReactState(REACT_PASSIVE);
+
+			// Avant Immune (immunite aux ecoles), qui pourrait refuser l aura
+			me->AddAura(SPELL_NO_HEALING, me);   // Ses renforts ne peuvent pas le soigner
+			DoCast(me, SPELL_IMMUNE, true);
+			DoCast(me, SPELL_PORTAL_CHANNELING_03, true);
+			DoCast(me, SPELL_ARCANE_FX, true);
+
+			// Invoque la barrière arcanique
+			if (Creature* barrier = me->SummonCreature(WORLD_TRIGGER, me->GetPosition()))
 			{
-				rewinding = false;
-
-				phase = Phases::Portal;
-
-				DoCastOnPlayers(SPELL_SPEED_NORMAL);
-
-				DoOnPlayers([this](Player* player)
-				{
-					player->RemoveAura(SPELL_ALT_POWER_BAR);
-					player->CastStop();
-				});
-
-				scheduler.CancelGroup(GROUP_TIME);
-				scheduler.CancelGroup(GROUP_SPEED);
-				scheduler.CancelGroup(GROUP_ALWAYS);
-				me->InterruptNonMeleeSpells(false);
-
-				summons.DespawnAll();
-				me->SetReactState(REACT_PASSIVE);
-
-				DoCast(me, SPELL_IMMUNE, true);
-				DoCast(me, SPELL_PORTAL_CHANNELING_03, true);
-				DoCast(me, SPELL_ARCANE_FX, true);
-
-				// Invoque la barrière arcanique
-				if (Creature* barrier = me->SummonCreature(WORLD_TRIGGER, me->GetPosition()))
-				{
-					barrier->CastSpell(barrier, SPELL_ARCANE_BARRIER);
-					barrier->SetObjectScale(0.7f);
-					arcaneBarrier = barrier->GetGUID();
-				}
-
-				// Invoque le portail vers Lune-d'Argent
-				sunreaversPortal = me->SummonGameObject(
-					GOB_PORTAL_TO_SILVERMOON,
-					portalPoint01,
-					QuaternionData::fromEulerAnglesZYX(portalPoint01.GetOrientation(), 0.0f, 0.0f),
-					0s
-				);
-
-				DoAction(ACTION_HORDE_PORTAL_SPAWN);
+				barrier->CastSpell(barrier, SPELL_ARCANE_BARRIER);
+				barrier->SetObjectScale(0.7f);
+				arcaneBarrier = barrier->GetGUID();
 			}
-			else
-			{
-				// Rewind du temps (2 fois). Savor coupe son incantation (le scheduler est gele tant qu il incante, ce qui
-				// retarderait le rewind) et ne frappe pas les joueurs pendant leur retour ; l alternance des vitesses et ses
-				// sorts reprennent la ou ils en etaient une fois le rewind termine.
-				// La mecanique de la vitesse en cours (pluie, Deviation) est arretee puis relancee a la fin du rewind.
-				me->InterruptNonMeleeSpells(false);
-				speedCycle++;
-				scheduler.DelayGroup(GROUP_SPEED, REWIND_DURATION);
-				scheduler.DelayGroup(GROUP_ALWAYS, REWIND_DURATION);
-				scheduler.Schedule(5ms, GROUP_TIME, [this](TaskContext rewind_time)
-				{
-					switch (rewind_time.GetRepeatCounter())
-					{
-						case 0:
-							me->SetFullHealth();
-							rewinding = false;
-							RewindTime(true);
-							rewind_time.Repeat(REWIND_DURATION);
-							break;
-						case 1:
-							RewindTime(false);
-							if (lastSpeed == SPELL_SPEED_FAST)
-								ScheduleArcaneRain();
-							else
-								ScheduleDeflection();
-							break;
-                    }
-				});
-			}
+
+			// Les renforts arrivent par les portails de la salle
+			FindPortals();
+
+			DoAction(ACTION_HORDE_PORTAL_SPAWN);
 		}
 	}
 
@@ -3247,10 +3255,6 @@ struct npc_high_arcanist_savor : public CustomAI
 		me->AI()->Talk(SAY_SAVOR_AGGRO);
 
 		scheduler
-			.Schedule(1ms, [this](TaskContext /*summon_time*/)
-			{
-				SummonPlayerClones();
-			})
 			.Schedule(2s, GROUP_ALWAYS,[this](TaskContext arcane_bolt)
 			{
 				DoCastVictim(SPELL_ARCANE_BOLT);
@@ -3261,6 +3265,30 @@ struct npc_high_arcanist_savor : public CustomAI
 				CastStop({ SPELL_EVOCATION, SPELL_THROW_ARCANE_TOME });
 				DoCastAOE(SPELL_DELPHURIC_BEAM);
 				delphuric_beam.Repeat(8s, 30s);
+			})
+			// Orbe arcanique : roule droit devant Savor (vers sa cible) et frappe tout ce qu elle traverse
+			.Schedule(12s, GROUP_ALWAYS, [this](TaskContext arcane_orb)
+			{
+				if (Unit* victim = me->GetVictim())
+				{
+					CastStop({ SPELL_EVOCATION, SPELL_THROW_ARCANE_TOME });
+					me->SetFacingToObject(victim);
+					DoCastSelf(SPELL_ARCANE_ORB);
+				}
+				arcane_orb.Repeat(15s, 25s);
+			})
+			// Arret du temps sur sa cible
+			.Schedule(18s, GROUP_ALWAYS, [this](TaskContext time_stop)
+			{
+				CastStop({ SPELL_EVOCATION, SPELL_THROW_ARCANE_TOME });
+				DoCastVictim(SPELL_TIME_STOP);
+				time_stop.Repeat(20s, 30s);
+			})
+			// Distorsion temporelle inferieure : buff de 6 s sur lui-meme
+			.Schedule(8s, GROUP_ALWAYS, [this](TaskContext lesser_time_warp)
+			{
+				DoCastSelf(SPELL_LESSER_TIME_WARP, true);
+				lesser_time_warp.Repeat(20s, 25s);
 			})
 			.Schedule(3s, GROUP_ALWAYS, [this](TaskContext evocation)
 			{
@@ -3312,55 +3340,80 @@ struct npc_high_arcanist_savor : public CustomAI
 		return map->GetPlayers().size() <= 0 ? nullptr : map->GetPlayers().begin()->GetSource();
 	}
 
-	void SummonPlayerClones()
+	static bool IsPortalAlly(uint32 entry)
 	{
-		DoOnPlayers([this](Player* player)
+		switch (entry)
 		{
-			if (player->IsWithinDist(me, 18.f))
-			{
-				if (Creature* clone = me->SummonCreature(NPC_PLAYER_CLONE, player->GetPosition()))
-				{
-					Powers power = player->GetPowerType();
-					int32 value = player->GetMaxPower(power);
-
-					clone->SetImmuneToAll(true);
-					clone->SetEmoteState(EMOTE_STATE_READY_UNARMED);
-					clone->AddAura(SPELL_TRANSPARENCY_50, clone);
-					clone->AddAura(SPELL_FROZEN_IN_TIME, clone);
-					clone->SetMaxHealth(player->GetMaxHealth());
-					clone->SetFullHealth();
-					clone->SetMaxPower(power, value);
-					clone->SetFullPower(power);
-					clone->SetOwnerGUID(player->GetGUID());
-
-					player->CastSpell(clone, SPELL_CLONE_ME, true);
-
-					// Seuls les joueurs qui ont un clone peuvent etre ramenes en arriere : eux seuls ont le sablier
-					player->AddAura(SPELL_ALT_POWER_BAR, player);
-					player->SetPower(POWER_ALTERNATE_POWER, PLAYER_MAX_ALT_POWER);
-
-					clones.Summon(clone);
-				}
-			}
-		});
+			case NPC_SUNREAVER_PYROMANCER:
+			case NPC_SUNREAVER_ARCANIST:
+			case NPC_SUNREAVER_AEGIS:
+			case NPC_SUNREAVER_SUMMONER:
+			case NPC_ROKNAH_GRUNT:
+			case NPC_ROKNAH_LOA_SINGER:
+			case NPC_ROKNAH_HAG:
+			case NPC_ROKNAH_FELCASTER:
+				return true;
+			default:
+				return false;
+		}
 	}
 
+	static uint32 GetPortalEntry(uint8 portal)
+	{
+		switch (portal)
+		{
+			case PORTAL_DALARAN:    return GOB_PORTAL_TO_SEWERS;
+			case PORTAL_SILVERMOON: return GOB_PORTAL_TO_SILVERMOON;
+			default:                return GOB_PORTAL_TO_ORGRIMMAR;
+		}
+	}
+
+	static uint32 GetPortalAlly(uint8 portal)
+	{
+		switch (portal)
+		{
+			case PORTAL_DALARAN:    return RAND(NPC_SUNREAVER_ARCANIST, NPC_SUNREAVER_PYROMANCER);
+			case PORTAL_SILVERMOON: return NPC_SUNREAVER_AEGIS;
+			default:                return RAND(NPC_ROKNAH_GRUNT, NPC_ROKNAH_LOA_SINGER, NPC_ROKNAH_HAG, NPC_ROKNAH_FELCASTER);
+		}
+	}
+
+	void FindPortals()
+	{
+		for (uint8 i = 0; i < PORTAL_COUNT; ++i)
+		{
+			GameObject* portal = me->FindNearestGameObject(GetPortalEntry(i), PORTAL_SEARCH_RANGE);
+			portals[i] = portal ? portal->GetGUID() : ObjectGuid::Empty;
+		}
+	}
+
+	void ClosePortals()
+	{
+		for (ObjectGuid& guid : portals)
+		{
+			GameObject* portal = ObjectAccessor::GetGameObject(*me, guid);
+			ClosePortal(portal);
+			guid.Clear();
+		}
+	}
+
+	// Une vague : un renfort par portail, qui rejoint Savor puis entre en combat a son arrivee
 	void SummonSunreavers()
 	{
 		me->AI()->Talk(SAY_SAVOR_PORTAL_SPAWN);
-		me->SetFacingTo(4.11f);
 
 		wavesCount++;
 
-		uint8 index = 0;
-		const Position center = me->GetPosition();
-		float slice = 2.f * (float)M_PI / float(SAVOR_SPAWN_COUNT);
-		for (uint8 i = 0; i < SAVOR_SPAWN_COUNT; i++)
+		float slice = 2.f * float(M_PI) / float(PORTAL_COUNT);
+		for (uint8 i = 0; i < PORTAL_COUNT; i++)
 		{
-			uint32 entry = RAND(NPC_SUNREAVER_PYROMANCER, NPC_SUNREAVER_AEGIS, NPC_SUNREAVER_SUMMONER);
-			float angle = slice * index;
-			const Position dest = GetRandomPositionAroundCircle(me, angle, 3.2f);
-			if (Creature* spawn = DoSummon(entry, portalPoint01))
+			GameObject* portal = ObjectAccessor::GetGameObject(*me, portals[i]);
+			if (!portal)
+				continue;
+
+			float angle = slice * i + frand(-0.4f, 0.4f);
+			const Position dest = GetRandomPositionAroundCircle(me, angle, ALLY_DESTINATION_RADIUS);
+			if (Creature* spawn = DoSummon(GetPortalAlly(i), portal->GetPosition()))
 			{
 				sunreaversSpawned++;
 				spawn->SetImmuneToAll(true);
@@ -3368,58 +3421,33 @@ struct npc_high_arcanist_savor : public CustomAI
 				spawn->CastSpell(spawn, SPELL_TELEPORT_VISUAL_ONLY);
 				spawn->SetHomePosition(dest);
 				spawn->GetMotionMaster()->MovePoint(MOVEMENT_INFO_POINT_01, dest, true, dest.GetOrientation());
+				arrivingAllies.push_back(spawn->GetGUID());
 			}
-
-			index++;
 		}
 	}
 
-	// Ne concerne que les proprietaires d un clone, ou qu ils soient sur la carte (morts au cimetiere compris)
-	void RewindTime(bool apply)
+	// Les renforts arrives aupres de Savor deviennent attaquables et engagent le combat. Les Saccage-Soleil
+	// le font aussi seuls (npc_sunreaver_unit::MovementInform) ; les rok'nah n ont que ce controle.
+	void ActivateArrivedAllies()
 	{
-		if (apply)
-			me->AI()->Talk(SAY_SAVOR_REWIND);
-
-		for (ObjectGuid guid : clones)
+		std::erase_if(arrivingAllies, [this](ObjectGuid const& guid)
 		{
-			Creature* clone = ObjectAccessor::GetCreature(*me, guid);
-			if (!clone || clone->isDead())
-				continue;
+			Creature* ally = ObjectAccessor::GetCreature(*me, guid);
+			if (!ally || !ally->IsAlive())
+				return true;
 
-			Player* player = ObjectAccessor::GetPlayer(*me, clone->GetOwnerGUID());
-			if (!player)
-				continue;
+			if (!ally->movespline->Finalized())
+				return false;
 
-			if (apply)
-			{
-				// Retour au clone et remise a neuf : spell_rewind_time
-				player->CastSpell(player, SPELL_REWIND_TIME, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetCustomArg(clone->GetGUID()));
+			ally->SetImmuneToAll(false);
+			ally->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
 
-				// Le sablier affiche les rewinds restants, decomptes par Savor (barre remise si la mort l a retiree)
-				if (!player->HasAura(SPELL_ALT_POWER_BAR))
-					player->AddAura(SPELL_ALT_POWER_BAR, player);
+			if (!ally->GetVictim())
+				if (Unit* target = ally->SelectNearestTarget(50.0f, true))
+					ally->AI()->AttackStart(target);
 
-				player->SetPower(POWER_ALTERNATE_POWER, std::max(PLAYER_MAX_ALT_POWER - int32(timeCount), 0));
-			}
-			else
-			{
-				player->RemoveAurasDueToSpell(SPELL_ETERNAL_SILENCE);
-				player->SetClientControl(player, true);
-				player->SetFacingToObject(me);
-				player->CastSpell(player, lastSpeed, true);
-			}
-		}
-	}
-
-	// L alternance des vitesses et la pluie s accelerent a chaque rewind
-	Milliseconds GetSpeedInterval() const
-	{
-		return SPEED_INTERVAL - SPEED_INTERVAL_STEP * timeCount;
-	}
-
-	Milliseconds GetArcaneRainInterval() const
-	{
-		return ARCANE_RAIN_INTERVAL - ARCANE_RAIN_INTERVAL_STEP * timeCount;
+			return true;
+		});
 	}
 
 	// Vitesse elevee : un missile tombe a la position de chaque joueur, a esquiver tant que la vitesse dure
@@ -3434,7 +3462,7 @@ struct npc_high_arcanist_savor : public CustomAI
 				if (Player* player = ref->GetVictim()->ToPlayer())
 					me->CastSpell(player->GetPosition(), SPELL_ARCANE_RAIN, true);
 
-			arcane_rain.Repeat(GetArcaneRainInterval());
+			arcane_rain.Repeat(ARCANE_RAIN_INTERVAL);
 		});
 	}
 
@@ -3473,21 +3501,15 @@ struct npc_high_arcanist_savor : public CustomAI
 
 	void InitVar()
 	{
-		DoOnPlayers([this](Player* player)
-		{
-			player->RemoveAura(SPELL_ALT_POWER_BAR);
-		});
-
 		phase = Phases::None;
-		clones.clear();
 		arcaneBarrier = ObjectGuid::Empty;
 		lastSpeed = SPELL_SPEED_SLOW;
 		speedCycle = 0;
-		timeCount = 0;
 		sunreaversCount = 0;
 		sunreaversSpawned = 0;
 		wavesCount = 0;
-		rewinding = false;
+		portals.fill(ObjectGuid::Empty);
+		arrivingAllies.clear();
 	}
 
 	#pragma endregion
@@ -4267,91 +4289,6 @@ class spell_savor_arcane_deflection : public AuraScript
 	}
 };
 
-// Rewind Time - 101590
-// Le joueur qui lance le sort revient a son clone fige (NPC 500018 dont il est le proprietaire) : il est ressuscite
-// et remis a neuf, et reste immobilise le temps du retour. Le decompte du sablier et la fin du rewind
-// (restitution du controle, retour de la vitesse en cours) restent geres par High Arcanist Savor.
-class spell_rewind_time : public SpellScript
-{
-	static constexpr uint32 SPELL_SPEED_NORMAL    = 207012;
-	static constexpr uint32 SPELL_ETERNAL_SILENCE = 158061;
-	static constexpr uint32 NPC_PLAYER_CLONE      = 500018;
-	static constexpr float  CLONE_SEARCH_RANGE    = 200.0f;
-	static constexpr float  REWIND_TRAVEL_SECONDS = 3.0f;
-	static constexpr float  MIN_REWIND_SPEED      = 1.0f;
-	static constexpr float  MAX_REWIND_CHARGE_DISTANCE = 100.0f;
-
-	bool Validate(SpellInfo const* /*spellInfo*/) override
-	{
-		return ValidateSpellInfo({ SPELL_SPEED_NORMAL, SPELL_ETERNAL_SILENCE });
-	}
-
-	// Le clone est transmis par Savor (CustomArg) ; a defaut, recherche autour du joueur
-	Creature* FindClone(Player* player) const
-	{
-		if (ObjectGuid const* cloneGuid = std::any_cast<ObjectGuid>(&GetSpell()->m_customArg))
-		{
-			Creature* clone = ObjectAccessor::GetCreature(*player, *cloneGuid);
-			return clone && clone->IsAlive() ? clone : nullptr;
-		}
-
-		std::list<Creature*> clones;
-		player->GetCreatureListWithEntryInGrid(clones, NPC_PLAYER_CLONE, CLONE_SEARCH_RANGE);
-		for (Creature* clone : clones)
-			if (clone->IsAlive() && clone->GetOwnerGUID() == player->GetGUID())
-				return clone;
-
-		return nullptr;
-	}
-
-	void HandleDummy(SpellEffIndex /*effIndex*/)
-	{
-		Player* player = GetCaster()->ToPlayer();
-		if (!player)
-			return;
-
-		Creature* clone = FindClone(player);
-		if (!clone)
-			return;
-
-		if (player->isDead())
-		{
-			player->ResurrectPlayer(1.0f);
-			player->SpawnCorpseBones();
-		}
-
-		player->CastSpell(player, SPELL_SPEED_NORMAL, true);
-		// Silence + pacification (auras 27 et 60) le temps du retour, retires par Savor a la fin du rewind
-		player->CastSpell(player, SPELL_ETERNAL_SILENCE, true);
-		player->SetClientControl(player, false);
-
-		// Retour au clone en ~3 s (vitesse minimale si le joueur n a pas bouge) ; teleportation directe s il est trop loin
-		// pour un deplacement (fantome au cimetiere)
-		float distance = player->GetDistance(clone);
-		if (distance > MAX_REWIND_CHARGE_DISTANCE)
-			player->NearTeleportTo(clone->GetPosition());
-		else
-			player->GetMotionMaster()->MoveCharge(clone->GetPositionX(), clone->GetPositionY(), clone->GetPositionZ(),
-				std::max(distance / REWIND_TRAVEL_SECONDS, MIN_REWIND_SPEED));
-
-		player->SetFullHealth();
-		player->SetFullPower(player->GetPowerType());
-		player->GetSpellHistory()->ResetAllCooldowns();
-		player->GetSpellHistory()->ResetAllCharges();
-
-		// Le retour en arriere leve les verrous des hates temporelles (Heroisme, Furie sanguinaire, Distorsion temporelle)
-		player->RemoveAurasDueToSpell(57723);   // Exhaustion
-		player->RemoveAurasDueToSpell(57724);   // Sated
-		player->RemoveAurasDueToSpell(80354);   // Temporal Displacement
-		player->RemoveAurasDueToSpell(102381);  // Temporal Blast
-	}
-
-	void Register() override
-	{
-		OnEffectHit += SpellEffectFn(spell_rewind_time::HandleDummy, EFFECT_1, SPELL_EFFECT_DUMMY);
-	}
-};
-
 // Living Ledgers - 224745
 class spell_living_ledgers : public SpellScript
 {
@@ -4373,7 +4310,7 @@ class spell_living_ledgers : public SpellScript
 		uint32 creatureId = NPC_LIVING_LEDGERS;
 		if (sObjectMgr->GetCreatureTemplate(creatureId))
 		{
-			if (Creature* summon = caster->SummonCreature(creatureId, -852.50885f, 4456.1465f, 653.60596f, 6.630659f))
+			if (Creature* summon = caster->SummonCreature(creatureId, -667.632935f, 4373.428711f, 748.587524f, 2.664657f))
 			{
 				PhasingHandler::InheritPhaseShift(summon, caster);
 
@@ -4398,15 +4335,13 @@ class spell_living_ledgers : public SpellScript
 	}
 };
 
-// Big Band - 222761
-class spell_big_bang : public SpellScript
+// Self-Destruct - 1230302
+// Effet 0 : degats d ombre sur les ennemis autour de Savor (rayon ramene a 15 m dans SpellMgr), joueurs seulement.
+// Effet 1 : Instakill sur Savor lui-meme (credit de l etape donne dans npc_high_arcanist_savor::JustDied).
+class spell_savor_self_destruct : public SpellScript
 {
 	void FilterTargets(std::list<WorldObject*>& targets)
 	{
-		Unit* caster = GetCaster();
-		if (caster && caster->GetEntry() != NPC_HIGH_ARCANIST_SAVOR)
-			return;
-
 		targets.remove_if([](WorldObject* target)
 		{
 			return target->GetTypeId() != TYPEID_PLAYER;
@@ -4415,7 +4350,7 @@ class spell_big_bang : public SpellScript
 
 	void Register() override
 	{
-		OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_big_bang::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+		OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_savor_self_destruct::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
 	}
 };
 
@@ -4738,62 +4673,6 @@ struct areatrigger_purge_captain : public areatrigger_purge
 	}
 };
 
-// 500006 - Entree de l arene de High Arcanist Savor (egouts)
-// Intro de Savor : les Saccage-Soleil et peons autour de lui se teleportent, il se met en levitation, devient
-// attaquable et se protege (Immune, qui le protege pendant la phase des Grimoires).
-// Reste en place, contrairement aux autres areatrigger_purge : apres un wipe, Savor a perdu ses auras et l intro doit
-// se rejouer au retour des joueurs ; la levitation sert de marqueur d intro deja jouee.
-struct areatrigger_purge_savor : public areatrigger_purge
-{
-	static constexpr uint32 SPELL_IMMUNE        = 299144;
-	static constexpr uint32 SPELL_LEVITATE      = 252620;
-	static constexpr float  CLEAR_RADIUS        = 25.0f;
-
-	static constexpr std::array<uint32, 4> CLEARED_ENTRIES =
-	{
-		68757,      // Sunreaver Pyromancer
-		68051,      // Sunreaver Aegis
-		68760,      // Sunreaver Summoner
-		126471      // Horde Peon
-	};
-
-	areatrigger_purge_savor(AreaTrigger* at) : areatrigger_purge(at) {}
-
-	DLPPhases CheckPhase() override
-	{
-		return DLPPhases::RemainingSunreavers;
-	}
-
-	void OnUnitExit(Unit* /*unit*/, AreaTriggerExitReason /*reason*/) override
-	{
-		consumed = false;
-	}
-
-	void Process(Player* player) override
-	{
-		Creature* savor = instance->GetCreature(DATA_HIGH_ARCANIST_SAVOR);
-		if (!savor || !savor->IsAlive() || savor->IsEngaged() || savor->HasAura(SPELL_LEVITATE) || player->IsFriendlyTo(savor))
-			return;
-
-		for (uint32 entry : CLEARED_ENTRIES)
-		{
-			std::list<Creature*> creatures;
-			savor->GetCreatureListWithEntryInGrid(creatures, entry, CLEAR_RADIUS);
-			for (Creature* creature : creatures)
-			{
-				creature->SetImmuneToAll(true);
-				creature->CastSpell(creature, SPELL_TELEPORT_VISUAL_ONLY);
-				creature->DespawnOrUnsummon(1300ms);
-			}
-		}
-
-		savor->RemoveAllAuras();
-		savor->AddAura(SPELL_LEVITATE, savor);
-		savor->SetImmuneToAll(false);
-		savor->CastSpell(savor, SPELL_IMMUNE, true);
-	}
-};
-
 // 500007 - Galerie d'Aegwynn, devant Narasi (prison)
 // Rommath cesse de suivre le joueur, devient intouchable et prend position ; le scenario enchaine
 // ensuite la replique de Rommath puis l'affrontement Surdiel / Narasi (EVENT_PRISON_NARASI_REACHED).
@@ -4841,6 +4720,7 @@ void AddSC_npcs_dalaran_purge()
 	// Horde
 	RegisterDalaranAI(npc_sunreaver_citizen);
 	RegisterDalaranAI(npc_sunreaver_pyromancer);
+	RegisterDalaranAI(npc_sunreaver_arcanist);
 	RegisterDalaranAI(npc_sunreaver_aegis);
 	RegisterDalaranAI(npc_sunreaver_captain);
 	RegisterDalaranAI(npc_sunreaver_summoner);
@@ -4866,7 +4746,6 @@ void AddSC_npcs_dalaran_purge()
 
 	// Area Triggers Custom
 	RegisterAreaTriggerAI(areatrigger_purge_captain);
-	RegisterAreaTriggerAI(areatrigger_purge_savor);
 	RegisterAreaTriggerAI(areatrigger_purge_narasi);
 
 	// Spells
@@ -4874,9 +4753,9 @@ void AddSC_npcs_dalaran_purge()
 	RegisterSpellScript(spell_purge_glacial_spike);
 	RegisterSpellScript(spell_purge_glacial_spike_summon);
 	RegisterSpellScript(spell_speed);
-	RegisterSpellScript(spell_rewind_time);
-	RegisterSpellScript(spell_savor_arcane_deflection);	RegisterSpellScript(spell_living_ledgers);
-	RegisterSpellScript(spell_big_bang);
+	RegisterSpellScript(spell_savor_arcane_deflection);
+	RegisterSpellScript(spell_living_ledgers);
+	RegisterSpellScript(spell_savor_self_destruct);
 	RegisterSpellScript(spell_atonement_stormwind_cleric);
 	RegisterSpellScript(spell_atonement_effect_stormwind_cleric);
 	RegisterSpellScript(spell_atonement_aura_stormwind_cleric);

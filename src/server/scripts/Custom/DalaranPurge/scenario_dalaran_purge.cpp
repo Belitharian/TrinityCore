@@ -379,15 +379,15 @@ class scenario_dalaran_purge : public InstanceMapScript
 
 						jaina->AI()->EnterEvadeMode(EvadeReason::Other);
 
-						if (GameObject* portal = GetGameObject(DATA_PORTAL_TO_SEWERS))
-						{
-							portal->RemoveFlag(GO_FLAG_IN_USE | GO_FLAG_NOT_SELECTABLE | GO_FLAG_LOCKED);
-							portal->SetVignette(VIGNETTE_PORTAL);
-						}
+						// Plus de portail vers les egouts : Savor attend dans sa salle du Sanctuaire, ou
+						// le portail 1550002 sert de portail de Dalaran pour ses renforts (non cliquable).
 					}
 					// Les Saccage-Soleil restants : le Grand Arcaniste dans le sanctuaire.
 					if (Creature* savor = GetCreature(DATA_HIGH_ARCANIST_SAVOR))
+					{
 						savor->SetVignette(VIGNETTE_HIGH_ARCANIST_SAVOR);
+						savor->AI()->DoAction(ACTION_SAVOR_PREPARE);
+					}
 					SetData(DATA_SCENARIO_PHASE, (uint32)DLPPhases::RemainingSunreavers);
 					break;
 				}
@@ -725,7 +725,13 @@ class scenario_dalaran_purge : public InstanceMapScript
 					go->SetLootState(GO_READY);
 					go->UseDoorOrButton();
 					break;
+				// Portails de la salle de Savor (Dalaran, Lune-d'Argent, Orgrimmar) : ouverts, decor
+				// seulement. Les portails invoques par script (fuite vers Lune-d'Argent) gardent leurs propres regles.
 				case GOB_PORTAL_TO_SEWERS:
+				case GOB_PORTAL_TO_SILVERMOON:
+				case GOB_PORTAL_TO_ORGRIMMAR:
+					if (!go->GetSpawnId())
+						break;
 					go->SetLootState(GO_READY);
 					go->UseDoorOrButton();
 					go->SetFlag(GO_FLAG_NOT_SELECTABLE);

@@ -1088,6 +1088,14 @@ bool GameObject::Create(uint32 entry, Map* map, InitialPhaseShift const& phaseSh
     CreateModel();
     m_prevGoState = goState;
     SetGoState(goState);
+
+    // Emerald : les artkits maison (1000 et plus, gameobject_art_kit en
+    // hotfix) donnent l'image d'un modele a texture remplacable, comme le
+    // portail de Jaina (sql/custom/world/2026_12_09_00_world_jaina_portal.sql).
+    // Appliques des la creation, spawn ou invocation, depuis artkit0.
+    if (!artKit && m_goTemplateAddon && m_goTemplateAddon->ArtKits[0] >= 1000)
+        artKit = m_goTemplateAddon->ArtKits[0];
+
     SetGoArtKit(artKit);
 
     switch (goInfo->type)

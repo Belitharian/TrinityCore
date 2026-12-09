@@ -3405,6 +3405,15 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->Attributes |= SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG;
     });
 
+    // Emerald : Self-Destruct de High Arcanist Savor (Purge de Dalaran), 15 m au lieu de 600
+    ApplySpellFix({ 1230302 }, [](SpellInfo* spellInfo)
+    {
+        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->TargetBRadiusEntry = sSpellRadiusStore.LookupEntry(EFFECT_RADIUS_15_YARDS);
+        });
+    });
+
     // Some spells have no amplitude set
     {
         ApplySpellFix({
