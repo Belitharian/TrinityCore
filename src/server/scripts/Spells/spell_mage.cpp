@@ -1284,7 +1284,7 @@ class spell_mage_hot_streak : public AuraScript
 		bool const isMageFireSpell = spellInfo->IsAffected(SPELLFAMILY_MAGE, flag128(0x00C00013, 0x00100000, 0x0, 0x0));
 		if (caster->IsCreature())
 		{
-			if (!isMageFireSpell && !advstd::ranges::contains(NpcFireSpells, spellInfo->Id))
+			if (!isMageFireSpell && !std::ranges::contains(NpcFireSpells, spellInfo->Id))
 				return false;
 		}
 		else if (!isMageFireSpell)
