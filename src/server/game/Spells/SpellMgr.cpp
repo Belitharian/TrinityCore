@@ -3399,6 +3399,7 @@ void SpellMgr::LoadSpellInfoCorrections()
         245849, // Caster Revamp - Shaman Ready
         245853, // Caster Revamp - Priest1 Ready
         245854, // Caster Revamp - Priest2 Ready
+        227773, // Global - Replace Stand With Ready Rifle (Spawn)
         227774  // Global - Replace Stand With Ready Bow (Spawn)
     }, [](SpellInfo* spellInfo)
     {

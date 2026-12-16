@@ -211,6 +211,15 @@ class TC_GAME_API MotionMaster
         // (GetVictim), a defaut garde son orientation.
         // MovementInform(EFFECT_MOTION_TYPE, id) a l'atterrissage.
         void MoveJumpInPlace(uint32 id, Unit const* faceTarget = nullptr, float speedZ = SPEED_PLAYER_JUMP);
+        // Emerald : saut arriere, meme trajectoire que le joueur qui saute en
+        // reculant : balistique du saut joueur, vitesse horizontale = vitesse de
+        // recul (MOVE_RUN_BACK). Recule dans l'axe `faceTarget` -> unite (a
+        // defaut GetVictim, a defaut a l'oppose du regard) en le regardant.
+        // Contre un mur, le saut garde sa hauteur et sa duree mais porte moins
+        // loin. Renvoie false sans rien lancer si l'unite est enracinee, deja en
+        // plein saut, en vol, ou si la place manque derriere (< minDistance).
+        // MovementInform(EFFECT_MOTION_TYPE, id) a l'atterrissage.
+        bool MoveJumpBackward(uint32 id, Unit const* faceTarget = nullptr, float minDistance = 1.0f, float speedZ = SPEED_PLAYER_JUMP);
         void MoveCirclePath(float x, float y, float z, float radius, bool clockwise, uint8 stepCount,
             Optional<Milliseconds> duration = {}, Optional<float> speed = {},
             MovementWalkRunSpeedSelectionMode speedSelectionMode = MovementWalkRunSpeedSelectionMode::Default,

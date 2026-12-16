@@ -216,7 +216,7 @@ enum RFTMisc
 {
 	// GameObjects
 	GOB_BROKEN_GLASS                    = 266093,   // L'eclat du miroir de communication de Jaina
-	GOB_PORTAL_TO_THERAMORE             = 1550027,  // Portail de fin : retour a Theramore (go_ruins_portal_to_theramore)
+	GOB_PORTAL_TO_THERAMORE             = 1550027,  // Portail de fin : retour a Theramore (sort serveur 1550027 : credit Jaina + teleport)
 	GOB_LOST_PAGE                       = 1550024,  // Pages de la bibliotheque de Jaina (GO maison, modele worgen_paper_04 ; remplace 620533)
 	GOB_THERAMORE_BANNER                = 214965,   // Etendard pille (go_theramore_banner)
 

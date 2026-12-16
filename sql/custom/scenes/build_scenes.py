@@ -71,7 +71,10 @@ SCENE_SETS = [
      'instance': os.path.join(CUSTOM_SCRIPTS, 'TheramoreFall', 'scenario_battle_for_theramore.cpp')},
     {'dir': 'ruins_of_theramore',
      'header': os.path.join(CUSTOM_SCRIPTS, 'TheramoreRuins', 'ruins_of_theramore.h'),
-     'instance': os.path.join(CUSTOM_SCRIPTS, 'TheramoreRuins', 'scenario_ruins_of_theramore.cpp')},]
+     'instance': os.path.join(CUSTOM_SCRIPTS, 'TheramoreRuins', 'scenario_ruins_of_theramore.cpp')},
+    # Un jeu de scenes hors instance peut donner son propre SceneScript ('script_name').
+    # L'ile de Fray (scene 500013) y est passee puis a ete remplacee par la conversation 60007.
+]
 LAST_BUILD = os.path.join(HERE, 'last_build.json')  # scene_script_text du dernier SQL genere
 FRAMEWORK = os.path.join(HERE, 'framework.lua')
 
@@ -100,7 +103,7 @@ CHAT_KIND = {12: 'Say', 14: 'Yell', 15: 'Whisper', 16: 'Emote', 41: 'Emote', 42:
 # Echelle des acteurs imposee dans les scenes, a la place de DisplayScale
 # (creature_template_model) : le vrai PNJ garde la sienne.
 ACTOR_SCALES = {
-    64560: 1.1,     # Jaina, Bataille de Theramore
+    64560: 1.0,     # Jaina, Bataille de Theramore (ramenee a 1 en base a la main, reporte le 2026-12-11)
     64727: 1.1,     # Jaina, Ruines de Theramore
 }
 
@@ -712,12 +715,12 @@ def write_world(date, scenes):
     w('-- FICHIER GENERE par sql/custom/scenes/build_scenes.py.')
     w('-- Packages et scripts : %s_00_hotfixes_theramore_dialogue_scenes.sql' % date)
     w('-- Flags 0 : scene jouee dans le monde, sans camera ni phase. Toutes passent')
-    w('-- par %s (CustomScenario::DialogueSceneScript).' % SCENE_SCRIPT_NAME)
+    w('-- par %s (CustomScenario::DialogueSceneScript), sauf script_name du jeu de scenes.' % SCENE_SCRIPT_NAME)
     w('-- ============================================================================')
     w('')
     w('DELETE FROM `scene_template` WHERE `SceneId` IN (%s);' % ', '.join(str(s['scene']) for s in scenes))
     w('INSERT INTO `scene_template` (`SceneId`,`Flags`,`ScriptPackageID`,`Encrypted`,`ScriptName`) VALUES')
-    w(join_rows([("(%d, %d, %d, 0, '%s')" % (s['scene'], SCENE_FLAGS, s['package'], SCENE_SCRIPT_NAME), s['name'])
+    w(join_rows([("(%d, %d, %d, 0, '%s')" % (s['scene'], SCENE_FLAGS, s['package'], s['set'].get('script_name', SCENE_SCRIPT_NAME)), s['name'])
                  for s in scenes]))
     write_file(os.path.join(SOURCES, 'sql', 'custom', 'world', '%s_00_world_theramore_dialogue_scenes.sql' % date), out)
 

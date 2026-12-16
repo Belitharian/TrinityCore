@@ -762,7 +762,7 @@ class spell_purge_horde_illusion_reactions : public AuraScript
     }
 };
 
-// 500000 - Ce qui devait etre fait (copie de 32423, rendue a Varian au donjon de Hurlevent)
+// 500004 - Ce qui devait etre fait (copie de 32423, rendue a Varian au donjon de Hurlevent)
 //
 // Varian (68690) n'est visible qu'avec la quete, puis apres la scene tant que le joueur
 // reste pres de lui (conditions, source 32). Pendant la scene, il disparait pour le joueur
@@ -829,7 +829,7 @@ public:
     }
 };
 
-// Varian (68690), quete 500000 rendue : visible une fois la scene 313 terminee, tant que
+// Varian (68690), quete 500004 rendue : visible une fois la scene 313 terminee, tant que
 // le joueur reste a portee. Une fois qu'il s'est eloigne, Varian ne revient plus.
 class condition_what_had_to_be_done_scene_over : public ConditionScript
 {

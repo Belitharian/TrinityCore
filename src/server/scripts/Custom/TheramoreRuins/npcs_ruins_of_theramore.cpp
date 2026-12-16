@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Ruins of Theramore - AIs secondaires, GameObject et SpellScripts
  *
  * Regroupe tout ce qui n'est ni Jaina (ruins_of_theramore.cpp) ni
@@ -9,11 +9,14 @@
  *   - npc_roknah_warlord             : chef des pillards, ne meurt pas de lui-meme
  *     (il passe a genoux a 20% PV et attend le finisher scripte de Jaina)
  *   - go_theramore_banner            : etendard pille, ramassable pendant la phase Looters
- *   - go_ruins_portal_to_theramore   : portail de fin, retour a Theramore (quete Brise-peur)
- *   - go_theramore_portal_to_dalaran : portail de Theramore (map 1) vers le Destin de Dalaran
  *   - spell_ruins_frigid_shards      : Frigid Shards (354933), lance par la Jaina de la Purge
  *   - spell_ruins_flaming_twisters   : Flaming Twisters (1283566) de Jaina
  *   - at_ruins_flaming_twister       : la tornade de feu (areatrigger 41584)
+ *
+ * Monde ouvert (map 1, terrain des ruines), quete Brise-peur (500001) :
+ *   - npc_jaina_theramore_gates      : Jaina aux portes, dialogue avec Kalecgos
+ *     a l'acceptation et au rendu
+ *   - npc_theramore_ruins_fallen     : les corps de la fouille (faux-mort)
  *
  * Commentaires en francais sans accents (encodage TC).
  */
@@ -21,18 +24,22 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "Containers.h"
+#include "Conversation.h"
+#include "Custom/ConversationEmotes.h"
+#include "CreatureTextMgr.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "Group.h"
 #include "InstanceScript.h"
 #include "MotionMaster.h"
-#include "ObjectMgr.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
 #include "SpellScript.h"
+#include "TemporarySummon.h"
 #include "Custom/CustomAI/CustomAI.h"
 #include "ruins_of_theramore.h"
 
@@ -325,60 +332,6 @@ struct go_theramore_banner : public GameObjectAI
 };
 
 // =========================================================================
-// go_ruins_portal_to_theramore - Portail de fin des Ruines
-// =========================================================================
-// Ouvert par Jaina a la fin du scenario (HandleLeaveOpenPortal). Provisoire
-// tant que l'attaque d'Orgrimmar n'existe pas : il mene directement au retour
-// a Theramore avec Jaina et Kalecgos (quete Brise-peur,
-// sql/custom/world/2026_12_08_04_world_theramore_fearbreaker.sql).
-//
-// Le joueur entre par la file LFG de la Bataille (Ziradormi) et garde son
-// groupe LFG jusqu'ici : le quitter le renvoie a son point d'inscription,
-// pres de Ziradormi, et libere l'instance (LFGGroupScript::OnRemoveMember) ;
-// la prochaine inscription repart de zero. Sans groupe LFG (GM, tests), il
-// est teleporte au meme endroit.
-struct go_ruins_portal_to_theramore : public GameObjectAI
-{
-	go_ruins_portal_to_theramore(GameObject* go) : GameObjectAI(go) { }
-
-	static constexpr uint32 QUEST_FEARBREAKER = 500002;
-	static constexpr uint32 MAP_KALIMDOR      = 1;
-
-	bool OnGossipHello(Player* player) override
-	{
-		Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_FEARBREAKER);
-		if (quest && player->GetQuestStatus(QUEST_FEARBREAKER) == QUEST_STATUS_NONE && player->CanTakeQuest(quest, false))
-			player->AddQuestAndCheckCompletion(quest, me);
-
-		Group* group = player->GetGroup();
-		if (group && group->isLFGGroup())
-			Player::RemoveFromGroup(group, player->GetGUID(), GROUP_REMOVEMETHOD_LEAVE);
-		else
-			player->TeleportTo(MAP_KALIMDOR, -3781.0f, -4218.5f, 6.6f, 4.7f);
-		return true;
-	}
-};
-
-// =========================================================================
-// go_theramore_portal_to_dalaran - Portail de Theramore vers Dalaran
-// =========================================================================
-// Monde ouvert (map 1). Visible une fois la quete Brise-peur rendue : Jaina
-// est partie pour Dalaran. Arrivee devant le portail d'entree du Destin de
-// Dalaran (map 5003, point .tele JainaConvo).
-struct go_theramore_portal_to_dalaran : public GameObjectAI
-{
-	go_theramore_portal_to_dalaran(GameObject* go) : GameObjectAI(go) { }
-
-	static constexpr uint32 MAP_DALARAN_FATE = 5003;
-
-	bool OnGossipHello(Player* player) override
-	{
-		player->TeleportTo(MAP_DALARAN_FATE, -800.404f, 4670.81f, 931.243f, 4.839f);
-		return true;
-	}
-};
-
-// =========================================================================
 // SpellScripts
 // =========================================================================
 
@@ -515,6 +468,180 @@ struct at_ruins_flaming_twister : AreaTriggerAI
 };
 
 // =========================================================================
+// npc_jaina_theramore_gates - Jaina aux portes de Theramore (500051)
+// =========================================================================
+// Monde ouvert. Elle reste aux portes avec Kalecgos (500052) pendant que le
+// joueur fouille les ruines. Les echanges sont des conversations (60001 a
+// l'acceptation, 60002 au rendu) : un clic sur un PNJ ne coupe plus sa voix.
+struct npc_jaina_theramore_gates : public ScriptedAI
+{
+	npc_jaina_theramore_gates(Creature* creature) : ScriptedAI(creature) { }
+
+	static constexpr uint32 QUEST_FEARBREAKER = 500001;
+	static constexpr uint32 NPC_KALECGOS      = 500052;
+	static constexpr uint32 NPC_CLONE_JAINA   = 500059;
+	static constexpr uint32 NPC_CLONE_KALEC   = 500060;
+
+	// Conversations (2026_12_09_23_world_dialogue_conversations.sql), acteur
+	// 0 : Jaina, acteur 1 : Kalecgos
+	static constexpr uint32 CONVERSATION_ACCEPT = 60001;   // « Je ne peux pas, Kalec... » / « Je reste avec vous. »
+	static constexpr uint32 CONVERSATION_REWARD = 60002;   // Kinndy, « Et les autres ? », funerailles, depart de Jaina, portail
+	static constexpr uint32 LINE_REWARD_LEAVE   = 54305;   // Jaina : « Mais avant, la Horde paiera pour ce qu elle a fait. »
+	static constexpr uint32 LINE_REWARD_PORTAL  = 54322;   // Kalecgos : « ... le portail vous menera jusqu'a elle, sur l'ile de Fray »
+	static constexpr uint32 SPELL_TELEPORT_OUT  = 231577;  // Cosmetic - Teleport (lanceur)
+
+	void OnQuestAccept(Player* player, Quest const* quest) override
+	{
+		if (quest->GetQuestId() != QUEST_FEARBREAKER)
+			return;
+
+		_scheduler.CancelAll();
+
+		// Ils se regardent pendant l'echange (haut du corps seulement, voir
+		// LookAtEachOther).
+		Creature* kalec = me->FindNearestCreature(NPC_KALECGOS, 30.f);
+		Conversation* conversation = StartConversation(CONVERSATION_ACCEPT, me, player, me, kalec);
+		if (!conversation)
+			return;
+
+		ObjectGuid const kalecGuid = kalec->GetGUID();
+		LookAtEachOther(me, kalec);
+		_scheduler.Schedule(conversation->GetLastLineEndTime(conversation->GetPrivateObjectOwnerLocale()) + 1s, [this, kalecGuid](TaskContext /*context*/)
+		{
+			LookAtEachOther(me, ObjectAccessor::GetCreature(*me, kalecGuid), false);
+		});
+	}
+
+	void OnQuestReward(Player* player, Quest const* quest, LootItemType /*type*/, uint32 /*opt*/) override
+	{
+		if (quest->GetQuestId() != QUEST_FEARBREAKER)
+			return;
+
+		_scheduler.CancelAll();
+		ObjectGuid const playerGuid = player->GetGUID();
+
+		// Clone prive a la place exacte de Jaina. Kalecgos reste le vrai : il
+		// donne ensuite « La maree de la vengeance » (500006) et reste visible
+		// jusqu'a ce qu'on l'accepte.
+		TempSummon* jaina = me->SummonCreature(NPC_CLONE_JAINA, me->GetPosition(), TEMPSUMMON_TIMED_DESPAWN, 2min, 0, 0, playerGuid);
+		Creature* kalec = me->FindNearestCreature(NPC_KALECGOS, 30.f);
+
+		// La quete est deja rendue : la vraie Jaina disparait pour lui
+		player->UpdateObjectVisibility();
+
+		Conversation* conversation = StartConversation(CONVERSATION_REWARD, me, player, jaina, kalec);
+		if (!conversation)
+			return;
+
+		// Ils se regardent (haut du corps seulement). Apres sa derniere
+		// replique, Jaina se teleporte seule ; Kalecgos se tourne alors vers
+		// le joueur et lui montre le portail vers l'ile de Fray (emote POINT).
+		LookAtEachOther(jaina, kalec);
+
+		LocaleConstant const locale = conversation->GetPrivateObjectOwnerLocale();
+		ObjectGuid const jainaGuid = jaina->GetGUID();
+		ObjectGuid const kalecGuid = kalec->GetGUID();
+		Milliseconds const* portalLine = conversation->GetLineStartTime(locale, LINE_REWARD_PORTAL);
+		Milliseconds const portalStart = portalLine ? *portalLine : 0ms;
+		_scheduler.Schedule(portalStart > 1500ms ? portalStart - 1500ms : 0ms, [this, jainaGuid](TaskContext /*context*/)
+		{
+			if (Creature* clone = ObjectAccessor::GetCreature(*me, jainaGuid))
+			{
+				clone->CastSpell(clone, SPELL_TELEPORT_OUT, true);
+				clone->DespawnOrUnsummon(1500ms);
+			}
+		});
+		_scheduler.Schedule(portalStart, [this, kalecGuid, playerGuid](TaskContext /*context*/)
+		{
+			Creature* realKalec = ObjectAccessor::GetCreature(*me, kalecGuid);
+			Player* viewer = ObjectAccessor::GetPlayer(*me, playerGuid);
+			if (!realKalec)
+				return;
+
+			realKalec->RemoveUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
+			realKalec->SetTarget(ObjectGuid::Empty);
+			if (viewer)
+				realKalec->SetFacingToObject(viewer);
+		});
+		_scheduler.Schedule(conversation->GetLastLineEndTime(locale) + 2s, [this, kalecGuid](TaskContext /*context*/)
+		{
+			// Kalecgos reprend sa place
+			if (Creature* realKalec = ObjectAccessor::GetCreature(*me, kalecGuid))
+				realKalec->SetFacingTo(realKalec->GetHomePosition().GetOrientation());
+		});
+	}
+
+	void UpdateAI(uint32 diff) override
+	{
+		_scheduler.Update(diff);
+	}
+
+private:
+	// Conversation privee du joueur, Jaina en acteur 0 et Kalecgos en acteur 1.
+	// nullptr si elle n'a pas pu demarrer (Kalecgos introuvable par exemple).
+	static Conversation* StartConversation(uint32 conversationId, Creature* creator, Player* player, Creature* jaina, Creature* kalec)
+	{
+		if (!jaina || !kalec)
+			return nullptr;
+
+		Conversation* conversation = Conversation::CreateConversation(conversationId, creator, *creator, player->GetGUID(), nullptr, false);
+		if (!conversation)
+			return nullptr;
+
+		conversation->AddActor(0, 0, jaina->GetGUID());
+		conversation->AddActor(0, 1, kalec->GetGUID());
+		if (!conversation->Start())
+		{
+			delete conversation;
+			return nullptr;
+		}
+
+		PlayConversationEmotes(conversation);
+		return conversation;
+	}
+
+	// SetTarget tourne tout le personnage vers sa cible : avec CANNOT_TURN,
+	// seuls la tete et le buste suivent, l'orientation du spawn reste.
+	static void LookAtEachOther(Creature* first, Creature* second, bool look = true)
+	{
+		if (!first || !second)
+			return;
+
+		for (Creature* creature : { first, second })
+		{
+			if (look)
+				creature->SetUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
+			else
+				creature->RemoveUnitFlag2(UNIT_FLAG2_CANNOT_TURN);
+		}
+
+		first->SetTarget(look ? second->GetGUID() : ObjectGuid::Empty);
+		second->SetTarget(look ? first->GetGUID() : ObjectGuid::Empty);
+	}
+
+	TaskScheduler _scheduler;
+};
+
+// =========================================================================
+// npc_theramore_ruins_fallen - Corps de la fouille (500054 a 500058)
+// =========================================================================
+// Pained, Aubrey, Marcus et deux gardes, aux positions des Ruines (map
+// 5001). D'apres le roman, l'arcane s'est dissipe : ni poussiere ni lueur,
+// juste le faux-mort.
+struct npc_theramore_ruins_fallen : public ScriptedAI
+{
+	npc_theramore_ruins_fallen(Creature* creature) : ScriptedAI(creature) { }
+
+	void JustAppeared() override
+	{
+		FeignDeath(me);
+		me->SetUninteractible(true);
+	}
+
+	void UpdateAI(uint32 /*diff*/) override { }
+};
+
+// =========================================================================
 // Registration
 // =========================================================================
 void AddSC_npcs_ruins_of_theramore()
@@ -526,9 +653,9 @@ void AddSC_npcs_ruins_of_theramore()
 
 	RegisterGameObjectAI(go_theramore_banner);
 
-	// Monde ouvert : lien provisoire Ruines -> Theramore -> Dalaran
-	RegisterGameObjectAI(go_ruins_portal_to_theramore);
-	RegisterGameObjectAI(go_theramore_portal_to_dalaran);
+	// Monde ouvert : quete Brise-peur (Theramore, terrain des ruines)
+	RegisterCreatureAI(npc_jaina_theramore_gates);
+	RegisterCreatureAI(npc_theramore_ruins_fallen);
 
 	RegisterSpellScript(spell_ruins_frigid_shards);
 	RegisterSpellScript(spell_ruins_flaming_twisters);

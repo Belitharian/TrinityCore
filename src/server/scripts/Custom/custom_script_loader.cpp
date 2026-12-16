@@ -30,6 +30,10 @@ void AddSC_npcs_dalaran_purge();
 
 void AddSC_npcs_dalaran_convo();
 
+void AddSC_npcs_darnassus_divine_bell();
+
+void AddSC_npcs_fray_isle();
+
 void AddSC_npcs_clan();
 void AddSC_npc_clan_farm_animal();
 
@@ -52,6 +56,10 @@ void AddCustomScripts()
     AddSC_npcs_dalaran_purge();
 
     AddSC_npcs_dalaran_convo();
+
+    AddSC_npcs_darnassus_divine_bell();
+
+    AddSC_npcs_fray_isle();
 
     AddSC_npcs_clan();
     AddSC_npc_clan_farm_animal();

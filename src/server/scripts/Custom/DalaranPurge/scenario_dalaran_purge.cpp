@@ -135,14 +135,27 @@ class scenario_dalaran_purge : public InstanceMapScript
 		{
 			SetHeaders(DataHeader);
 			LoadObjectData(creatureData, gameobjectData);
+
+			// Neige sur toute la map, meme sans l'aura 414247. Forcee
+			// sur la map et non par zone (game_weather) : Dalaran (7502) est
+			// aussi la zone de la map 5003. La lumiere et le ciel de neige
+			// sont ceux de la lumiere globale de la map (Light 500002,
+			// LightParams 2776 : 2026_12_09_04_hotfixes_dalaran_purge_snow_light.sql).
+			map->SetZoneWeather(ZONE_DALARAN, WeatherState(WEATHER_SNOWY), 1.0f);
 		}
+
+		static constexpr uint32 ZONE_DALARAN = 7502;
+		static constexpr uint32 WEATHER_SNOWY = 268;   // Weather.db2, celle du sort 414247
 
 		// Auras portees par les joueurs pendant une tranche de phases.
 		// Posees et retirees par CustomScenario::SyncPhaseAuras, depuis
 		// SetData(DATA_SCENARIO_PHASE) et OnPlayerEnter.
 		static constexpr CustomScenario::PhaseAura PhaseAuras[] =
 		{
-			// Ambiance neigeuse : toute la duree du scenario.
+			// Ambiance neigeuse : toute la duree du scenario. L'aura porte
+			// l'effet d'ecran (ScreenEffect 1302 : teinte, heure fixe) et la
+			// meteo ; la lumiere globale de la map a les memes LightParams
+			// (2776) pour que la ville ne les ecrase pas.
 			{ SPELL_SNOWY_WEATHER, 0, CustomScenario::PhaseAura::ToEnd },
 			// Baguette de dissipation, remise pour liberer les citoyens.
 			{ SPELL_WAND_OF_DISPELLING, (uint32)DLPPhases::FreeCitizens, (uint32)DLPPhases::RemainingSunreavers },
@@ -1284,9 +1297,15 @@ class scenario_dalaran_purge : public InstanceMapScript
 						if (Player* player = GetFirstPlayer())
 							jaina->SetFacingToObject(player);
 						Talk(jaina, SAY_END_JAINA_06);
-						// Ce qui devait etre fait : rapport au roi Varian. Jaina la donne a tout le
-						// groupe ; elle reste donneuse de quete pour qui l'aurait abandonnee.
+						// La Purge de Dalaran (500003) : objectif valide pour tout le groupe, rendue
+						// a Jaina. Ce qui devait etre fait (500004) : rapport au roi Varian. Elle
+						// exige 500003 rendue : donnee ici a qui l'a deja rendue, sinon proposee
+						// au rendu de 500003 (RewardNextQuest). Jaina reste donneuse de quete.
 						jaina->SetNpcFlag(UNIT_NPC_FLAG_QUESTGIVER);
+						instance->DoOnPlayers([](Player* player)
+						{
+							player->KilledMonsterCredit(NPC_JAINA_PROUDMOORE);
+						});
 						if (Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_WHAT_HAD_TO_BE_DONE))
 						{
 							instance->DoOnPlayers([quest, jaina](Player* player)

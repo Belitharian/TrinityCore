@@ -2474,6 +2474,8 @@ class scene_theramore_explosion : public SceneScript
 
 	void Finish(Player* player)
 	{
+		// Quete 500000 (Ziradormi), objectif « Defendre Theramore »
+		player->KilledMonsterCredit(NPC_JAINA_PROUDMOORE);
 		player->TeleportTo(GetRevivePosition(player), TELE_REVIVE_AT_TELEPORT);
 	}
 

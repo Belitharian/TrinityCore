@@ -16,7 +16,9 @@
 --   - Jaina et Anduin restent a leur place, se regardent de la tete et du
 --     buste, et parlent en TalkSubdued seulement ; dans le souvenir, Jaina
 --     reste a son point et Kalecgos fait lentement les cent pas en parlant.
---   - « ...Jaina ! » d Anduin dit apres « Chaque jour, je me demande... ».
+--   - « ...Jaina ! » d Anduin dit apres « Chaque jour, je me demande... » ;
+--   - fondu au noir a la fin de la replique de Kel Thuzad (02_Camera.lua).
+KT_FADE_LEAD = 1        -- le noir commence 1 s avant la fin de la voix
 
 --Animation Inits--
 rpEmotes = {
@@ -138,11 +140,12 @@ SendTrigger("scene start")
 
 --Cue Action--
 -- Emerald : chaque replique passe par Speak (00_Emerald.lua), qui anime
--- l acteur sur toute la duree de sa voix (durees des sons frFR, SoundKits
--- 34311 a 34323 et 34180 / 34181). Les signaux de camera gardent leur place
+-- l acteur sur toute la duree de sa voix. Jaina : copies maison des
+-- (BroadcastText 850009-850021, voix MoP frFR, SoundKits 34311-34323) ;
+-- Anduin : voix MoP frFR (SoundKits 34180 / 34181). Les signaux de camera gardent leur place
 -- par rapport au debut de la replique, comme dans l original.
 
-Speak(jaina, 69446, 4.394) -- VO Line 1 (Hate Garrosh)
+Speak(jaina, 850009, 4.394) -- VO Line 1 (Hate Garrosh)
 WaitSpeech()
 
 -- « Venez avec moi... » (69447) retiree : Jaina et Anduin ne marchent plus.
@@ -151,50 +154,52 @@ SendTrigger("Jaina - Walk outside")
 SendTrigger("Anduin - Walk outside")
 Wait(1)
 
-Speak(jaina, 69448, 7.648) -- VO Line 2 (Decimate Orgrimmar)
+Speak(jaina, 850011, 7.648) -- VO Line 2 (Decimate Orgrimmar)
 WaitSpeech()
 
-Speak(jaina, 69449, 6.026) -- VO Line 4 (Kalecgos)
+Speak(jaina, 850012, 6.026) -- VO Line 4 (Kalecgos)
 SendTrigger("Jaina - face Anduin")
 SendTrigger("Jaina - stroll")
 Wait(1)
 SendTrigger("Camera - kalecgos Cam")
 WaitSpeech()
 
-Speak(jaina, 70258, 5.877) -- VO Line 5 (kel'thuzad)
+Speak(jaina, 850013, 5.877) -- VO Line 5 (kel'thuzad)
 SendTrigger("Camera - Kelthuzad Cam")
 Wait(1)
 SendTrigger("kelthuzad - cross")
+Wait(5.877 - 1 - KT_FADE_LEAD)
+SendTrigger("Camera - Kaelthas Fade")
 WaitSpeech()
 
-Speak(jaina, 69452, 4.79) -- VO Line 5 (Kael'thas)
+Speak(jaina, 850014, 4.79) -- VO Line 5 (Kael'thas)
 SendTrigger("Camera - Kaelthas Cam")
 WaitSpeech()
 
 SendTrigger("Camera - Jaina Close Up 1")
-Speak(jaina, 69454, 3.107) -- VO Line 6 (Right thing to do)
+Speak(jaina, 850015, 3.107) -- VO Line 6 (Right thing to do)
 WaitSpeech()
 
 -- Emerald : la reaction d Anduin, deplacee ici
 Speak(anduin, 69450, 0.698) -- VO Line 3 (Jaina!)
 WaitSpeech()
 
-Speak(jaina, 69453, 4.793) -- VO Line 7
+Speak(jaina, 850016, 4.793) -- VO Line 7
 WaitSpeech()
 
 SendTrigger("Camera - Get Along")
-Speak(jaina, 69455, 4.446) -- VO Line 8 (Sunreavers)
+Speak(jaina, 850017, 4.446) -- VO Line 8 (Sunreavers)
 WaitSpeech()
 
 SendTrigger("Camera - Wide")
-Speak(jaina, 69456, 4.136) -- VO Line 9 (hope for the world)
+Speak(jaina, 850018, 4.136) -- VO Line 9 (hope for the world)
 WaitSpeech()
 
 SendTrigger("Camera - Wide2")
-Speak(jaina, 69457, 2.717) -- VO Line 10 (beacon of light)
+Speak(jaina, 850019, 2.717) -- VO Line 10 (beacon of light)
 WaitSpeech()
 
-Speak(jaina, 69458, 4.447) -- VO Line 11 (More hope for the world)
+Speak(jaina, 850020, 4.447) -- VO Line 11 (More hope for the world)
 WaitSpeech()
 Wait(1)
 
@@ -202,7 +207,7 @@ SendTrigger("Camera - Anduin Close Up 1")
 Speak(anduin, 69462, 2.357) -- VO Line 14
 WaitSpeech()
 
-Speak(jaina, 69461, 0.995, ANIM(EMOTE_ONESHOT_BOW)) -- VO Line 15 (Merci, Anduin) : Jaina s incline
+Speak(jaina, 850021, 0.995, ANIM(EMOTE_ONESHOT_BOW)) -- VO Line 15 (Merci, Anduin) : Jaina s incline
 WaitSpeech()
 SendTrigger("wrap up")
 Wait(5)

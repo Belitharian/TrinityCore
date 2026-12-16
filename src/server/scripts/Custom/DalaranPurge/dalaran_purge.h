@@ -12,7 +12,7 @@
 #define TRACKING_PATH_01                9
 #define SPECTRAL_BARRIER_COUNT          8
 
-#define CUSTOM_DEBUG
+//#define CUSTOM_DEBUG
 
 enum DLPCreatures
 {
@@ -207,7 +207,7 @@ enum DLPMisc
     CREATURE_GROUP_PRISON               = 0,
 
     // Quests & scenes
-    QUEST_WHAT_HAD_TO_BE_DONE           = 500000,   // Copie de 32423 : Jaina (fin du scenario) -> Varian (donjon de Hurlevent)
+    QUEST_WHAT_HAD_TO_BE_DONE           = 500004,   // Copie de 32423 : Jaina (fin du scenario) -> Varian (donjon de Hurlevent)
     SCENE_PACKAGE_WHAT_HAD_TO_BE_DONE   = 313,      // Scene officielle Jaina / Varian, deplacee a Hurlevent (hotfix SceneScriptText)
     SCENE_WHAT_HAD_TO_BE_DONE           = 150,      // scene_template du package 313 (SceneID officiel du sort 135894)
 

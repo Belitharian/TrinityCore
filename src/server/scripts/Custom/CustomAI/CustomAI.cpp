@@ -540,12 +540,11 @@ void CustomAI::ScheduleRandomMovements()
 		{
 			// On calcule la position de recul AVANT d'interrompre le sort
 			// Si un mur bloque derriere, on ne coupe pas le cast inutilement
-			bool useJump = roll_chance(30);
-			Position backPos = useJump ? GetRandomBackJump() : GetRandomBackStep(10.f);
-			float movedDist = me->GetExactDist2d(backPos);
+			Position backPos = GetRandomBackStep(10.f);
+			bool useJump = roll_chance(30) && me->GetExactDist2d(GetRandomBackJump()) >= 1.f;
 
 			// Si on ne peut pas reculer assez (mur derriere), on garde le cast et on reessaye plus tard
-			if (movedDist < 1.f)
+			if (!useJump && me->GetExactDist2d(backPos) < 1.f)
 			{
 				context.Repeat(500ms);
 				return;
@@ -556,20 +555,10 @@ void CustomAI::ScheduleRandomMovements()
 
 			EnterBackped(victim);
 
-			if (useJump)
-			{
-				MovementFacingTarget facing;
-				facing = victim;
-
-				// Petit hop arriere face a la cible
-				me->GetMotionMaster()->MoveJump(Backped, backPos, JUMP_SPEED,
-					JUMP_BACK_HEIGHT, JUMP_BACK_HEIGHT,
-					facing, true);
-			}
-			else
-			{
+			// Saut arriere du joueur (meme hauteur, duree et portee), face a la
+			// cible. S'il ne part pas (racine, deja en l'air...), on recule a pied.
+			if (!useJump || !me->GetMotionMaster()->MoveJumpBackward(Backped, victim))
 				me->GetMotionMaster()->MoveBackward(Backped, backPos, victim);
-			}
 
 			// Repeat court : on revient verifier rapidement, et on reculera encore si toujours trop proche
 			context.Repeat(500ms);
@@ -650,9 +639,13 @@ Position CustomAI::GetRandomBackJump()
 	Unit* victim = me->GetVictim();
 	float axisAngle = victim->GetAbsoluteAngle(me);
 
+	// Portee du saut arriere du joueur : vitesse de recul x temps en l'air
+	// (memes formules que MotionMaster::MoveJumpBackward)
+	float const distance = me->GetSpeed(MOVE_RUN_BACK) * 2.f * SPEED_PLAYER_JUMP / Movement::gravity;
+
 	// Compensation de l'orientation interne ajoutee par MovePositionToFirstCollision
 	Position pos = me->GetPosition();
-	me->MovePositionToFirstCollision(pos, JUMP_BACK_DISTANCE, axisAngle - me->GetOrientation());
+	me->MovePositionToFirstCollision(pos, distance, axisAngle - me->GetOrientation());
 
 	return pos;
 }

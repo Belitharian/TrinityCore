@@ -1030,6 +1030,72 @@ void MotionMaster::MoveJumpInPlace(uint32 id, Unit const* faceTarget /*= nullptr
     Add(movement);
 }
 
+bool MotionMaster::MoveJumpBackward(uint32 id, Unit const* faceTarget /*= nullptr*/, float minDistance /*= 1.0f*/, float speedZ /*= SPEED_PLAYER_JUMP*/)
+{
+    if (speedZ <= 0.0f || _owner->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_JUMPING) || _owner->IsFlying())
+        return false;
+
+    if (!faceTarget)
+        faceTarget = _owner->GetVictim();
+    if (faceTarget == _owner)
+        faceTarget = nullptr;
+
+    // Balistique du saut joueur : v0 vertical, gravite du client.
+    float const duration = 2.0f * speedZ / Movement::gravity;
+    float const height = speedZ * speedZ / (2.0f * Movement::gravity);
+
+    // Le joueur garde en l'air la vitesse qu'il avait au decollage : en
+    // reculant, c'est sa vitesse de recul.
+    float const wantedDist = _owner->GetSpeed(MOVE_RUN_BACK) * duration;
+
+    // Regard vers la cible, saut dans l'axe cible -> unite.
+    float const facing = faceTarget ? _owner->GetAbsoluteAngle(faceTarget) : _owner->GetOrientation();
+    float const backAngle = Position::NormalizeOrientation(facing + float(M_PI));
+
+    // MovePositionToFirstCollision ajoute l'orientation de l'unite a l'angle :
+    // on la retranche pour viser l'angle absolu. Z accroche au sol a l'arrivee.
+    Position dest = _owner->GetPosition();
+    _owner->MovePositionToFirstCollision(dest, wantedDist, backAngle - _owner->GetOrientation());
+    dest.SetOrientation(facing);
+
+    float const dist = _owner->GetExactDist2d(dest);
+    if (dist < std::max(minDistance, 0.2f)) // 0.2 : au-dessus du seuil "facing only" (0,1) du spline
+        return false;
+
+    TC_LOG_DEBUG("movement.motionmaster", "MotionMaster::MoveJumpBackward: '{}', jumps backward to point Id: {} ({}), dist {} / {}", _owner->GetGUID(), id, dest.ToString(), dist, wantedDist);
+
+    // Duree fixe : contre un mur, le saut porte moins loin mais monte aussi
+    // haut et dure autant, comme pour le joueur. L'acceleration calculee par
+    // MoveSpline (8h / T^2) retombe ainsi sur la gravite.
+    float const speedXY = dist / duration;
+
+    ObjectGuid const faceGuid = faceTarget ? faceTarget->GetGUID() : ObjectGuid::Empty;
+    Unit* owner = _owner;
+
+    std::function<void(Movement::MoveSplineInit&)> initializer = [=](Movement::MoveSplineInit& init)
+    {
+        init.MoveTo(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ(), false);
+        init.SetParabolic(height, 0);
+        init.SetVelocity(speedXY);
+        if (!faceGuid.IsEmpty())
+        {
+            if (Unit const* target = ObjectAccessor::GetUnit(*owner, faceGuid))
+                init.SetFacing(target);
+            else
+                init.SetFacing(facing);
+        }
+        else
+            init.SetFacing(facing);
+        init.SetJumpOrientationFixed(true);
+    };
+
+    GenericMovementGenerator* movement = new GenericMovementGenerator(std::move(initializer), EFFECT_MOTION_TYPE, id);
+    movement->Priority = MOTION_PRIORITY_HIGHEST;
+    movement->BaseUnitState = UNIT_STATE_JUMPING;
+    Add(movement);
+    return true;
+}
+
 void MotionMaster::MoveCirclePath(float x, float y, float z, float radius, bool clockwise, uint8 stepCount,
     Optional<Milliseconds> duration /*= {}*/, Optional<float> speed /*= {}*/,
     MovementWalkRunSpeedSelectionMode speedSelectionMode /*= MovementWalkRunSpeedSelectionMode::Default*/,

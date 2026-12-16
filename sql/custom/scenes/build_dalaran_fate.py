@@ -66,6 +66,11 @@ BALCONY_GUIDS = (50000212, 50000211)
 BALCONY_MARGIN = 1.5
 PATH_PULL = {5518: BALCONY_MARGIN, 4830: BALCONY_MARGIN}
 
+# Cameras d origine trop lentes (moins de 0,15 m/s : 4830 = 2,75 m en 20 s,
+# 4840 = 1,9 m en 20 s) : a cette vitesse l image tremble. Plan fixe a leur
+# dernier point.
+FREEZE_PATHS = (4830, 4840)
+
 def arc(center, radius, start, end, height, step=20):
     """Points d un arc autour de center (x, y), de l angle start a end en
     degrees (0 = est, sens trigonometrique), a la hauteur height (z, ou
@@ -100,11 +105,13 @@ CUSTOM_PATHS = {
     'balcony_target': [(BALCONY_CENTER[0], BALCONY_CENTER[1], BALCONY_HEAD)],
     # Balcon, « Chaque jour, je me demande... » : plan a deux de trois quarts,
     # depuis le nord-est (cote sol degage), Jaina et Anduin de face avec la
-    # balustrade et le ciel derriere eux ; la camera avance un peu.
-    'closeup_cam': arc(BALCONY_CENTER, (4.6, 4.0), 70, 75, (935.9, 935.7), step=5),
+    # balustrade et le ciel derriere eux. Plan fixe : le travelling d origine
+    # (0,7 m en 10 s) faisait trembler l image ; camera a son point d arrivee.
+    'closeup_cam': arc(BALCONY_CENTER, (4.6, 4.0), 70, 75, (935.9, 935.7), step=5)[-1:],
     'closeup_target': [(BALCONY_CENTER[0], BALCONY_CENTER[1], BALCONY_HEAD - 0.1)],
-    # Jaina / Kalecgos : camera « Plan jaina/kalec » qui avance de 0,6 m
-    'kalec_cam': [(-800.010, 4479.868, 736.71), (-800.556, 4479.617, 736.71)],
+    # Jaina / Kalecgos : camera « Plan jaina/kalec », fixe (l avance de 0,6 m
+    # en 10 s faisait trembler l image), a son point d arrivee
+    'kalec_cam': [(-800.556, 4479.617, 736.71)],
     'kalec_target': [(-808.70, 4475.67, 736.40)],
     # Kel Thuzad : plan fixe « KT Plan 1 », puis travelling vers « KT Plan 2 »
     # qui suit la goule de « Ghoul Path 1 » a « Ghoul Path 2 »
@@ -224,6 +231,8 @@ def adjust_paths(paths, center):
                 step = min(PATH_PULL[path], max(dist - 1.0, 0))
                 pulled.append((x + dx / dist * step, y + dy / dist * step, z, *rot) if dist else (x, y, z, *rot))
             moved = pulled
+        if path in FREEZE_PATHS:
+            moved = moved[-1:]
         result[path + PATH_ID_SHIFT] = moved
     for index, name in enumerate(sorted(CUSTOM_PATHS)):
         result[CUSTOM_PATH_FIRST + index] = [(x, y, z, 0.0, 0.0, 0.0) for x, y, z in CUSTOM_PATHS[name]]
@@ -232,7 +241,7 @@ def adjust_paths(paths, center):
 
 # Portails : de vrais GameObjects (arrivee pres du joueur, sortie visible
 # seulement apres la scene), d'affichage maison absent de la DB2
-PROP_EXCLUDED = (323842, 1550031, 1550025)
+PROP_EXCLUDED = (323842, 1550030, 1550031, 1550025, 1550035)  # 1550035 : portail de Darnassus (quete 500005, apres la scene)
 
 
 def props_table(db):

@@ -12,6 +12,7 @@
  *   - npc_pained             : garde du corps de Jaina, purement scripte
  *   - npc_kalecgos_theramore : Kalecgos sous forme humanoide (mage de givre)
  *   - npc_ziradormi_theramore: inscrit le joueur a la file LFG du scenario
+ *   - quest_fall_of_theramore : bascule entre les deux Ziradormi (quete / bulle)
  *   - npc_kalecgos_dragon    : Kalecgos dragon survolant la ville en combat
  *
  * Les AIs ne pilotent JAMAIS le scenario : elles remontent des evenements a
@@ -1028,103 +1029,26 @@ struct npc_pained : public ScriptedAI
 };
 
 // =========================================================================
-// npc_kalecgos_theramore - Kalecgos, forme humanoide (mage de givre)
+// npc_kalecgos_theramore - Kalecgos
 // =========================================================================
-// Rotation givre orientee controle : Frozen Beam et Comet Storm sur cibles
-// choisies, et Ice Nova reservee aux cibles en mouvement (anti-kiting).
-// Path 1 le fait disparaitre dans un teleport puis une dissolution : c'est
-// le moment ou il prend sa forme de dragon (npc_kalecgos_dragon).
 struct npc_kalecgos_theramore : public CustomAI
 {
-	npc_kalecgos_theramore(Creature* creature) : CustomAI(creature, true)
+	npc_kalecgos_theramore(Creature* creature) : CustomAI(creature, AI_Type::Melee)
 	{
 		instance = me->GetInstanceScript();
 
         SetCanRandomMovement(false);
     }
 
-	enum Spells
-	{
-		SPELL_COMET_STORM           = 153595,
-		SPELL_ICE_NOVA              = 157997,
-		SPELL_DISSOLVE              = 255295,
-		SPELL_FROSTBOLT             = 284703,
-		SPELL_FROZEN_BEAM           = 391825,
-		SPELL_TELEPORT              = 400542,
-	};
-
 	InstanceScript* instance;
 
-	// Path 1 : sequence de sortie en deux temps (teleport puis dissolution)
 	// Path 3 : retour a la table de banquet, il sort de scene
 	void WaypointPathEnded(uint32 /*pointId*/, uint32 pathId) override
 	{
-		if (pathId == 1)
-		{
-			// Une seule tache repetee une fois : l'effet de teleport doit
-			// s'afficher entierement (4800ms) avant la dissolution.
-			scheduler.Schedule(1s, [this](TaskContext context)
-			{
-				switch (context.GetRepeatCounter())
-				{
-					case 0:
-						me->CastSpell(me, SPELL_TELEPORT);
-						context.Repeat(4800ms);
-						break;
-					case 1:
-						DoCastSelf(SPELL_DISSOLVE, true);
-						me->SetUnitFlag(UNIT_FLAG_UNINTERACTIBLE);
-						me->SetImmuneToAll(true);
-						break;
-				}
-			});
-		}
-		else if (pathId == 3)
+		if (pathId == 3)
 		{
 			me->SetVisible(false);
 		}
-	}
-
-	void JustEngagedWith(Unit* /*who*/) override
-	{
-		scheduler
-			.Schedule(8s, 10s, [this](TaskContext frozen_beam)
-			{
-				if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0))
-				{
-					CastStop({ SPELL_FROZEN_BEAM });
-					DoCast(target, SPELL_FROZEN_BEAM);
-				}
-				frozen_beam.Repeat(14s, 22s);
-			})
-			.Schedule(12s, 18s, [this](TaskContext comet_barrage)
-			{
-				if (Unit* target = SelectTarget(SelectTargetMethod::MaxDistance, 0))
-				{
-					CastStop({ SPELL_FROZEN_BEAM });
-					DoCast(target, SPELL_COMET_STORM);
-				}
-				comet_barrage.Repeat(18s, 25s);
-			})
-			// Anti-kiting : on cherche la premiere cible en mouvement dans la
-			// liste de menace et on la gele. Si personne ne bouge, on
-			// repasse chaque seconde jusqu'a trouver un candidat.
-			.Schedule(5s, [this](TaskContext ice_nova)
-			{
-				for (auto* ref : me->GetThreatManager().GetUnsortedThreatList())
-				{
-					Unit* target = ref->GetVictim();
-					if (target && target->isMoving())
-					{
-						CastStop();
-						DoCast(target, SPELL_ICE_NOVA);
-						DoCast(target, SPELL_COMET_STORM);
-						ice_nova.Repeat(3s, 5s);
-						return;
-					}
-				}
-				ice_nova.Repeat(1s);
-			});
 	}
 };
 
@@ -1138,6 +1062,11 @@ struct npc_kalecgos_theramore : public CustomAI
 // inscription repart donc d'une instance neuve.
 // Enregistre avec RegisterCreatureAI (et non RegisterTheramoreAI) pour
 // rester utilisable en dehors de l'InstanceScript.
+//
+// Deux Ziradormi au meme endroit, une seule visible selon la quete 500000
+// (2026_12_09_01_world_ziradormi_quest_bubble.sql) : 500023 la donne (« ! »,
+// questgiver seul), 500053 a la bulle et le gossip de la file. Le script sert
+// aux deux : la bulle et le gossip ne concernent que la version gossip.
 struct npc_ziradormi_theramore : public CustomAI
 {
 	enum Misc
@@ -1154,6 +1083,10 @@ struct npc_ziradormi_theramore : public CustomAI
 
 	bool OnGossipHello(Player* player) override
 	{
+		// Version quete : comportement par defaut (fenetre de quete)
+		if (!me->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP))
+			return false;
+
 		player->PrepareGossipMenu(me, GOSSIP_MENU_DEFAULT, true);
 		player->SendPreparedGossip(me);
 		return true;
@@ -1184,8 +1117,27 @@ struct npc_ziradormi_theramore : public CustomAI
 	{
 		CustomAI::Reset();
 
-		// Bulle de dialogue permanente : signale qu'elle est interactible.
-		me->AddAura(SPELL_CHAT_BUBBLE, me);
+		// Bulle de dialogue permanente : signale le gossip de la file. La
+		// version quete ne l'a pas, son « ! » suffit.
+		if (me->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP))
+			me->AddAura(SPELL_CHAT_BUBBLE, me);
+	}
+};
+
+// =========================================================================
+// quest_fall_of_theramore - La chute de Theramore (500000)
+// =========================================================================
+// La visibilite des deux Ziradormi depend de l'etat de la quete (conditions
+// par entry), qui n'est pas reevaluee seule : a l'acceptation, la version
+// quete disparait et celle a la bulle apparait ; a l'abandon, l'inverse.
+class quest_fall_of_theramore : public QuestScript
+{
+public:
+	quest_fall_of_theramore() : QuestScript("quest_fall_of_theramore") { }
+
+	void OnQuestStatusChange(Player* player, Quest const* /*quest*/, QuestStatus /*oldStatus*/, QuestStatus /*newStatus*/) override
+	{
+		player->UpdateObjectVisibility();
 	}
 };
 
@@ -1296,6 +1248,7 @@ void AddSC_battle_for_theramore()
 {
 	// Utilisable en dehors de l'instance
 	RegisterCreatureAI(npc_ziradormi_theramore);
+	new quest_fall_of_theramore();
 
 	RegisterTheramoreAI(npc_jaina_theramore);
 	RegisterTheramoreAI(npc_archmage_tervosh);

@@ -1,6 +1,14 @@
 -- CAMERA MASTER : copie de « Dalaran 5.1: zto - Jaina and Anduin Convo -
--- CAMERA MASTER ». Seul changement : le plan d intro (chemins 5518 / 5519)
--- passe par les variables de l Init, decalees sur la map 5003.
+-- CAMERA MASTER ». Changements :
+--   - le plan d intro (chemins 5518 / 5519) passe par les variables de
+--     l Init, decalees sur la map 5003 ;
+--   - Kel Thuzad -> Kael thas : 250 m d un coup faisaient recharger le decor
+--     (ecran de chargement). Fondu au noir sur la fin de la replique de Kel
+--     Thuzad, la camera voyage dans le noir (transition de 1 s au lieu d une
+--     coupe) sans attendre la replique de Kael thas, puis retour a l image.
+FADE_EFFECT = 827       -- fondu au noir
+FADE_TIME   = 1         -- duree du fondu
+LOAD_HOLD   = 0.3       -- noir tenu apres le trajet, le temps que le decor charge
 WaitForTrigger("smooth phase complete")
 SetCameraFollowPath( genericFOV90, 2, introCam, introCamTarget, 2 )--Camera 1
 WaitForTrigger("Jaina - Walk outside")
@@ -16,8 +24,12 @@ SetCameraFollowPath( genericFOV90, 0, kelthuzadCam1, kelthuzadCamTarget1, 0 )
 WaitForTrigger("kelthuzad - cross")
 SetCameraFollowPath( genericFOV90, 1, kelthuzadCam2, kelthuzadCamTarget2, 5 )
 
-WaitForTrigger("Camera - Kaelthas Cam")
-SetCameraFollowPath( genericFOV90, 0, kaelthasCam, kaelthasCamTarget, 10 )
+WaitForTrigger("Camera - Kaelthas Fade")
+scene:ApplyScreenEffect(FADE_EFFECT)
+Wait(FADE_TIME)         -- ecran noir
+SetCameraFollowPath( genericFOV90, FADE_TIME, kaelthasCam, kaelthasCamTarget, 10 )
+Wait(FADE_TIME + LOAD_HOLD)
+scene:ClearScreenEffect(FADE_EFFECT)
 
 WaitForTrigger("Camera - Jaina Close Up 1")
 scene:ClearScreenEffect( 967 ) -- Clear Memory Vision

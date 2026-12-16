@@ -1,6 +1,8 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "Conversation.h"
+#include "GameObject.h"
+#include "GameObjectAI.h"
 #include "ConversationAI.h"
 #include "GameTime.h"
 #include "Map.h"
@@ -12,6 +14,8 @@
 #include "ScriptedGossip.h"
 #include "ScriptMgr.h"
 #include "dalaran_convo.h"
+#include "Custom/ConversationEmotes.h"
+#include "TaskScheduler.h"
 #include <cmath>
 #include <string_view>
 #include <unordered_map>
@@ -66,10 +70,63 @@ namespace
 }
 
 // Jaina (68108), sur le balcon : son gossip lance la scene du Destin de
-// Dalaran au joueur qui lui parle.
+// Dalaran au joueur qui lui parle. Quand elle donne « La cloche Divine »
+// (500005), Anduin et elle rappellent que le Kirin Tor l'a choisie pour
+// succeder a Rhonin (conversation 60006, privee) : ils se font face, puis
+// Jaina se tourne vers le joueur et le portail de Darnassus.
 struct npc_jaina_proudmoore_convo : public ScriptedAI
 {
 	npc_jaina_proudmoore_convo(Creature* creature) : ScriptedAI(creature) { }
+
+	void OnQuestAccept(Player* player, Quest const* quest) override
+	{
+		if (quest->GetQuestId() != QUEST_DIVINE_BELL)
+			return;
+
+		Creature* anduin = me->FindNearestCreature(NPC_ANDUIN_WRYNN, BALCONY_SEARCH_RANGE);
+		if (!anduin)
+			return;
+
+		Conversation* conversation = Conversation::CreateConversation(CONVERSATION_KIRIN_TOR, me, *me, player->GetGUID(), nullptr, false);
+		if (!conversation)
+			return;
+
+		conversation->AddActor(CONVERSATION_KIRIN_TOR, CONVERSATION_ACTOR_IDX_KIRIN_TOR_ANDUIN, anduin->GetGUID());
+		conversation->AddActor(CONVERSATION_KIRIN_TOR, CONVERSATION_ACTOR_IDX_KIRIN_TOR_JAINA, me->GetGUID());
+		if (!conversation->Start())
+		{
+			delete conversation;
+			return;
+		}
+
+		PlayConversationEmotes(conversation);
+		anduin->SetFacingToObject(me);
+		me->SetFacingToObject(anduin);
+
+		// Derniere replique (« Le portail pour Darnassus est ouvert ») : Jaina
+		// se tourne vers le joueur ; a la fin, Anduin aussi.
+		LocaleConstant const locale = conversation->GetPrivateObjectOwnerLocale();
+		ObjectGuid const playerGuid = player->GetGUID();
+		ObjectGuid const anduinGuid = anduin->GetGUID();
+		if (Milliseconds const* lastLine = conversation->GetLineStartTime(locale, CONVERSATION_LINE_KIRIN_TOR_PORTAL))
+			_scheduler.Schedule(*lastLine, [this, playerGuid](TaskContext /*task*/)
+			{
+				if (Player* listener = ObjectAccessor::GetPlayer(*me, playerGuid))
+					me->SetFacingToObject(listener);
+			});
+		_scheduler.Schedule(conversation->GetLastLineEndTime(locale), [this, playerGuid, anduinGuid](TaskContext /*task*/)
+		{
+			Player* listener = ObjectAccessor::GetPlayer(*me, playerGuid);
+			if (Creature* anduin = ObjectAccessor::GetCreature(*me, anduinGuid))
+				if (listener)
+					anduin->SetFacingToObject(listener);
+		});
+	}
+
+	void UpdateAI(uint32 diff) override
+	{
+		_scheduler.Update(diff);
+	}
 
 	bool OnGossipHello(Player* player) override
 	{
@@ -90,6 +147,9 @@ struct npc_jaina_proudmoore_convo : public ScriptedAI
 		player->GetSceneMgr().PlayScene(SCENE_DALARAN_FATE);
 		return true;
 	}
+
+private:
+	TaskScheduler _scheduler;
 };
 
 // 500200 - Le Destin de Dalaran : signaux "Ready" et "Done" de la scene
@@ -172,7 +232,8 @@ class conversation_dalaran_introduction : public ConversationAI
 
 		}, conversation->GetLineEndTime(privateOwnerLocale, CONVERSATION_LINE_INTRODUCTION_01));
 
-		// « Oh, regardez qui voila » : ils se tournent vers le joueur, qui recoit la quete.
+		// « Oh, regardez qui voila » : ils se tournent vers le joueur. La quete
+		// n'est plus donnee ici : le joueur la prend lui-meme aupres de Jaina.
 		conversation->m_Events.AddEvent([conversation = conversation]()
 		{
 			Player* player = ObjectAccessor::GetPlayer(*conversation, conversation->GetPrivateObjectOwner());
@@ -184,10 +245,6 @@ class conversation_dalaran_introduction : public ConversationAI
 				anduin->SetFacingToObject(player);
 			if (jaina)
 				jaina->SetFacingToObject(player);
-
-			Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_DALARAN_FATE);
-			if (quest && player->GetQuestStatus(QUEST_DALARAN_FATE) == QUEST_STATUS_NONE && player->CanTakeQuest(quest, false))
-				player->AddQuestAndCheckCompletion(quest, jaina);
 
 		}, conversation->GetLastLineEndTime(privateOwnerLocale));
 	}
